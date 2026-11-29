@@ -1,0 +1,16 @@
+.gradle/
+build/
+app/build/
+local.properties
+dist/
+app/src/main/assets/wake-model/
+__pycache__/
+.pytest_cache/
+tests/ui/shots/
+# SDK tokens and anything else that belongs to one household. Never commit.
+local/
+.kotlin/
+.DS_Store
+node_modules/
+.venv/
+*.pyc

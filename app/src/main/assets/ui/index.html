@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="color-scheme" content="light dark">
+<title>Hub</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <div id="dash" class="dash">
+    <nav id="rail" class="rail" aria-label="Assistants and pages">
+      <div class="strip" id="strip"></div>
+      <div class="rail-nav" id="railNav" role="tablist" aria-label="Pages"></div>
+      <button id="gearBtn" class="ri gear" type="button" aria-label="Settings">
+        <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="2.5"/><circle cx="9" cy="17" r="2.5"/></svg></span>
+        <span class="ri-l">Settings</span>
+      </button>
+    </nav>
+
+    <div id="main" class="main">
+      <div id="banner" class="banner" role="status" hidden>
+        <span class="banner-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.2v.3"/></svg></span>
+        <span id="bannerText"></span>
+      </div>
+
+      <div id="pager" class="pager" data-page="0">
+        <div id="track" class="track">
+
+          <!-- Page 1: Home -->
+          <section id="pgHome" class="page pg-home" data-name="home" aria-label="Home">
+            <div class="hm" id="hm" data-cards="0" data-timers="0">
+              <div class="lcol" id="lcol">
+                <div class="hero" id="hero">
+                  <div class="clock" id="clock"><span id="clockTime"><span id="ckH">--</span><span class="colon">:</span><span id="ckM">--</span></span><span class="ap" id="clockAp"></span></div>
+                  <div class="date" id="date"></div>
+                  <div class="wx-now" id="wxNow" data-go="4" role="button" tabindex="0"></div>
+                </div>
+                <div class="timers" id="timers" hidden></div>
+                <div class="foot"><div class="wake" id="hint"></div><span class="sh-more" id="timersMore" hidden></span></div>
+              </div>
+
+              <div class="side" id="side">
+                <div class="today" id="evHome" data-go="1" role="button" tabindex="0"></div>
+                <div class="side-card" id="feedHome" data-go="2" role="button" tabindex="0" hidden></div>
+              </div>
+
+              <div class="glance" id="glance" hidden></div>
+
+              <div class="band" id="headline" aria-live="off">
+                <button class="hl-main" id="hlBtn" type="button">
+                  <span class="hl-meta"><span class="hl-src" id="tSrc"></span><span class="hl-age nage" id="tAge" data-ts="0"></span></span>
+                  <span class="hl-title" id="tTitle"></span>
+                </button>
+                <button class="hl-all" id="allNews" type="button" data-go="3">All news<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+              </div>
+            </div>
+            <div class="dg" id="dgHome" hidden></div>
+            <div class="attrib" id="attrib" hidden></div>
+          </section>
+
+          <!-- Pages of the house design, when there are any, sit here (built by the script) -->
+
+          <!-- Page 2: Calendar -->
+          <section id="pgCal" class="page" data-name="calendar" aria-label="Calendar">
+            <div class="pg-w">
+              <header class="pg-h cal-h">
+                <h2>Calendar</h2>
+                <div class="legend" id="calLegend"></div>
+                <div class="cal-nav" id="calNav" hidden>
+                  <button id="wkPrev" class="btn sm icon" type="button" aria-label="Earlier days"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                  <button id="wkNext" class="btn sm icon" type="button" aria-label="Later days"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+                </div>
+                <div class="seg tabs" id="calSeg" role="group" aria-label="Calendar view">
+                  <button id="calWeek" type="button" aria-pressed="true">Week</button>
+                  <button id="calAgenda" type="button" aria-pressed="false">Agenda</button>
+                </div>
+              </header>
+              <div class="note-err" id="calErr" hidden></div>
+              <div class="cal-body" id="calBody" data-mode="week" data-empty="0">
+                <div class="wk" id="weekView">
+                  <div class="wk-head" id="wkHead"></div>
+                  <div class="wk-allday" id="wkAllday"></div>
+                  <div class="wk-scroll" id="weekScroll"><div class="wk-body" id="wkBody"></div></div>
+                </div>
+                <div class="scroll" id="calScroll"><div id="calList" class="list"></div></div>
+                <div class="cal-empty" id="calEmpty"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Page 3: Cards -->
+          <section id="pgCards" class="page" data-name="cards" aria-label="Cards">
+            <div class="pg-w">
+              <header class="pg-h"><h2>Cards</h2><span class="pg-sub" id="cardsSub"></span></header>
+              <div class="scroll" id="cardsScroll">
+                <div id="timersList" class="cgrid"></div>
+                <div id="feedList" class="cgrid"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Page 4: News -->
+          <section id="pgNews" class="page" data-name="news" aria-label="News">
+            <div class="pg-w">
+              <header class="pg-h"><h2>News</h2><span class="pg-sub upd" id="newsUpdated" data-ts="0"></span></header>
+              <div class="chips" id="newsChips" role="group" aria-label="News categories"></div>
+              <div class="note-err" id="newsErr" hidden></div>
+              <div class="scroll" id="newsScroll"><div id="newsList" class="list"></div></div>
+            </div>
+          </section>
+
+          <!-- Page 5: Weather -->
+          <section id="pgWx" class="page" data-name="weather" aria-label="Weather">
+            <div class="pg-w">
+              <header class="pg-h"><h2>Weather</h2><span class="pg-sub" id="wxLoc"></span></header>
+              <div class="scroll" id="wxScroll">
+                <div class="wp-head" id="wxHead"></div>
+                <div class="fore" id="fore"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Page 6: Music, the remote for the music app on the tablet -->
+          <section id="pgMusic" class="page" data-name="music" aria-label="Music">
+            <div class="pg-w">
+              <header class="pg-h">
+                <h2>Music</h2>
+                <button id="muOpen" class="btn" type="button">Open Apple Music</button>
+              </header>
+              <div class="mu" id="mu" data-mode="access">
+                <div class="empty mu-gate" id="muGate">
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
+                  <div class="mu-gate-t" id="muGateT"></div>
+                  <span id="muGateS"></span>
+                  <button id="muAllow" class="btn primary" type="button">Allow music control</button>
+                </div>
+                <div class="mu-main" id="muMain">
+                  <div class="mu-art" id="muArt">
+                    <span class="mu-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
+                  </div>
+                  <div class="mu-body" id="muBody">
+                    <div class="mu-meta">
+                      <div class="mu-stat" id="muStat"></div>
+                      <h3 class="mu-title" id="muTitle"></h3>
+                      <div class="mu-artist" id="muArtist"></div>
+                      <div class="mu-album" id="muAlbum"></div>
+                    </div>
+                    <div class="mu-prog" id="muProg">
+                      <span class="mu-time" id="muEl">0:00</span>
+                      <div class="mu-line" id="muLine" role="progressbar" aria-label="Track position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="mu-fill" id="muFill"></i></div>
+                      <span class="mu-time r" id="muTot">0:00</span>
+                    </div>
+                    <div class="mu-ctl" id="muCtl">
+                      <button id="muPrev" class="mu-b" type="button" aria-label="Previous track"></button>
+                      <button id="muToggle" class="mu-b main" type="button" aria-label="Play" data-playing="0"></button>
+                      <button id="muNext" class="mu-b" type="button" aria-label="Next track"></button>
+                    </div>
+                    <div class="mu-vol" id="muVolRow">
+                      <span class="mu-vol-i" id="muVolI"></span>
+                      <input id="muVol" class="mu-range" type="range" min="0" max="100" step="1" value="0" aria-label="Volume">
+                      <span class="mu-vol-v" id="muVolV">0%</span>
+                    </div>
+                    <form class="mu-find" id="muFind" autocomplete="off">
+                      <input id="muQ" type="text" maxlength="200" placeholder="Play something" aria-label="Play something" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false">
+                      <button id="muClear" class="mu-clear" type="button" aria-label="Clear search" hidden></button>
+                      <button id="muGo" class="btn primary" type="submit">Play</button>
+                    </form>
+                  </div>
+                </div>
+                <div class="mu-browse" id="muBrowse">
+                  <div class="mu-slot" id="muFindSlot"></div>
+                  <div class="mu-notebox" id="muNoteBox" hidden>
+                    <p class="mu-note" id="muNote"></p>
+                    <button id="muNoteBtn" class="btn" type="button" hidden></button>
+                  </div>
+                  <div class="mu-list" id="muList" hidden></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Page 7: an agent's view; reached from the rail or Home, never by swiping -->
+          <section id="pgView" class="page" data-name="view" aria-label="Agent view">
+            <div class="pg-w">
+              <header class="pg-h v-h">
+                <div class="v-head">
+                  <h2 id="vTitle"></h2>
+                  <div class="v-from" id="vFrom"></div>
+                </div>
+                <button id="vClose" class="btn" type="button">Close</button>
+              </header>
+              <div class="scroll" id="vScroll"><div class="v-col" id="vBlocks"></div></div>
+            </div>
+          </section>
+
+        </div>
+        <div class="tchip" id="tchip" hidden aria-hidden="true"></div>
+      </div>
+      <div id="pbar" class="pbar" hidden>
+        <button id="pbOpen" class="pb-main" type="button" aria-label="Open Music">
+          <span class="pb-art" id="pbArt">
+            <span class="mu-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></span>
+          </span>
+          <span class="pb-text"><span class="pb-t" id="pbTitle"></span><span class="pb-a" id="pbArtist"></span></span>
+        </button>
+        <button id="pbToggle" class="mu-b main" type="button" aria-label="Pause" data-playing="1"></button>
+        <button id="pbNext" class="mu-b" type="button" aria-label="Next track"></button>
+      </div>
+    </div>
+  </div>
+
+  <section id="prompt" class="prompt" hidden role="alertdialog" aria-live="assertive" aria-labelledby="pmTitle" aria-describedby="pmReason">
+    <div class="pm-in">
+      <div class="pm-head">
+        <div class="pm-av" id="pmAv" aria-hidden="true"></div>
+        <h2 class="pm-title" id="pmTitle"></h2>
+      </div>
+      <p class="pm-reason" id="pmReason"></p>
+      <div class="pm-count" id="pmCount" hidden><span class="pm-count-l">Starting in</span><span class="pm-count-t" id="pmCountT"></span></div>
+      <div class="pm-btns" id="pmBtns"></div>
+    </div>
+  </section>
+
+  <section id="call" class="call" hidden aria-live="polite" aria-label="Conversation">
+    <div class="call-head">
+      <div class="call-agent" id="callAgent"></div>
+      <div class="call-phase" id="callPhase"></div>
+    </div>
+    <div class="call-stage" id="callStage" role="button" tabindex="-1" aria-label="Conversation">
+      <div class="orb" id="orb" aria-hidden="true">
+        <i class="ring r1"></i><i class="ring r2"></i><i class="ring r3"></i>
+        <i class="arc"></i><i class="dot"></i><i class="core"></i>
+      </div>
+      <div class="cap-wrap">
+        <div class="caption" id="caption"><p id="captionText"></p></div>
+        <div class="hint" id="callHint"></div>
+      </div>
+    </div>
+    <button id="endBtn" class="end-btn" type="button">End</button>
+  </section>
+
+  <div id="settings" class="sheet-backdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <header class="sheet-head">
+        <h2 id="sheetTitle">Settings</h2>
+        <div class="sheet-actions">
+          <button id="refreshBtn" class="btn" type="button">Refresh data</button>
+          <button id="cancelBtn" class="btn" type="button">Cancel</button>
+          <button id="saveBtn" class="btn primary" type="button">Save</button>
+        </div>
+      </header>
+      <div id="setErr" class="set-err" role="alert" hidden></div>
+      <div class="sheet-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <div id="houseSure" class="sure-backdrop" hidden>
+    <div class="sure" role="alertdialog" aria-modal="true" aria-labelledby="sureT">
+      <h2 id="sureT" class="sure-t"></h2>
+      <div class="sure-btns">
+        <button id="sureNo" class="btn" type="button">Cancel</button>
+        <button id="sureYes" class="btn primary" type="button"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <!-- While an agent takes a photo with the tablet's camera: above everything, never dismissed, never in the way of a tap -->
+  <div id="camPill" class="cam-pill" role="status" aria-live="polite" hidden>
+    <span class="cam-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.2-2h5.6L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+    <span class="cam-txt"><span id="camT" class="cam-t"></span><span id="camWhy" class="cam-why" hidden></span></span>
+  </div>
+</div>
+
+<script>if (!window.HubNative) { document.write('<script src="mock.js"><\/script>'); }</script>
+<script src="app.js"></script>
+</body>
+</html>

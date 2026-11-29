@@ -1,0 +1,234 @@
+"""Write real core snapshots for the UI contract test (tests/ui/contract.test.js)."""
+
+import asyncio
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from conftest import FakeNative  # noqa: E402  (also puts the app's Python on the path)
+
+from hubcore.core import Hub  # noqa: E402
+from musegadget import config  # noqa: E402
+
+
+async def main(out: Path, work: Path) -> None:
+    native = FakeNative()
+    hub = Hub(work, work / "import", "America/Chicago", native, fetch_feeds=False)
+    hub._start_link = lambda agent: None
+    hub.settings["night"] = {"start": "00:00", "end": "00:00"}     # equal times: never the night view
+    hub.settings["theme"] = "light"                                  # same picture at any hour
+    await hub.boot()
+    await asyncio.sleep(0.05)
+    states = {"fresh": native.state()}
+
+    config.save_json(config.PAIRING_FILE, {"access_token": "a", "refresh_token": "r",
+                                           "access_token_saved_at": int(time.time())},
+                     work / "agents" / "pepper")
+    hub.agent_status("pepper", "online", "Connected")
+    hub._add_feed("pepper", "card", "Dinner plan", "Tacos at 6:30", 60)
+    hub._add_feed("bob", "announce", "Bob", "Dinner is ready.", 120)
+    hub.timers.append({"id": "t1", "label": "Pasta", "agent": "pepper",
+                       "ends": int(time.time() * 1000) + 300_000})
+    hub.mic_status(True, True, "")
+    # Pepper supplies her owner's calendar the way a real agent does: through the command.
+    from datetime import datetime, timedelta
+    from hubcore.commands import HubExecutor
+    soon = datetime.now().astimezone() + timedelta(hours=1)
+    reply = await asyncio.to_thread(HubExecutor(hub, "pepper").run, "hub.calendar.update", {"events": [
+        {"title": "Football", "start": soon.isoformat(), "end": (soon + timedelta(hours=1)).isoformat()},
+        {"title": "Farmers market", "start": (soon + timedelta(days=1)).strftime("%Y-%m-%d"), "all_day": True}]})
+    assert reply["ok"], reply
+    await asyncio.sleep(0.05)
+
+    # Everything an agent can put on screen, made the way agents make it.
+    def do(agent, command, params):
+        return asyncio.to_thread(HubExecutor(hub, agent).run, command, params)
+
+    for agent, command, params in [
+        ("pepper", "hub.card.show", {"title": "Tacos tonight?", "text": "I can start the shopping list.",
+                                     "buttons": ["Yes", "Not tonight"], "checklist": ["Limes", "Cilantro"]}),
+        ("pepper", "hub.view.show", {"title": "Weeknight tacos", "blocks": [
+            {"type": "heading", "text": "Tacos for four"},
+            {"type": "text", "text": "Twenty minutes, one pan."},
+            {"type": "figures", "items": [{"label": "Prep", "value": "10", "detail": "minutes"},
+                                          {"label": "Cook", "value": "12", "detail": "minutes"}]},
+            {"type": "steps", "items": [{"text": "Warm the tortillas."},
+                                        {"text": "Brown the beef with the spices.", "timer_minutes": 8}]},
+            {"type": "checklist", "items": ["Ground beef", {"text": "Tortillas", "checked": True}]},
+            {"type": "table", "columns": ["Who", "Heat"], "rows": [["Clayton", "Hot"], ["Emelia", "Mild"]]},
+            {"type": "progress", "label": "Shopping", "value": 0.5, "detail": "1 of 2"},
+            {"type": "countdown", "label": "Dinner", "minutes": 25},
+            {"type": "buttons", "items": ["Another recipe", "Done"]}]}),
+        ("pepper", "hub.tile.set", {"title": "Game", "value": "7:00 pm", "detail": "Lake Travis at home",
+                                    "refresh_minutes": 60}),
+        ("bob", "hub.tile.set", {"title": "Trash", "value": "Tonight", "slot": 2}),
+        ("bob", "hub.handoff", {"title": "For Jinna", "text": "Pick up Emelia at 4."}),
+    ]:
+        reply = await do(agent, command, params)
+        assert reply["ok"], (command, reply)
+    await asyncio.sleep(0.05)
+    states["agents_content"] = native.state()
+    reply = await do("bob", "hub.conversation.request", {"reason": "Dinner is in 20 minutes. Want me to preheat?"})
+    assert reply["ok"], reply
+    await asyncio.sleep(0.05)
+    states["prompt"] = native.state()
+    hub.prompt = None
+    states["messages"] = [event for event in native.events if event["type"] in ("navigate", "toast")]
+
+    # Music, as the tablet's music app reports it.
+    hub.music_state(json.dumps({
+        "access": True, "installed": True, "app": "Apple Music", "package": "com.apple.android.music",
+        "title": "Dreams", "artist": "Fleetwood Mac", "album": "Rumours", "playing": True,
+        "position_ms": 61000, "duration_ms": 257000, "at": int(time.time() * 1000), "volume": 40, "art_id": "a1b2"}))
+    await asyncio.sleep(0.05)
+    states["music_playing"] = native.state()
+    hub.music_state(json.dumps({"access": False, "installed": True}))
+    await asyncio.sleep(0.05)
+    states["music_needs_access"] = native.state()
+    hub.music_state(json.dumps({"access": True, "installed": False}))
+    await asyncio.sleep(0.05)
+    states["music_not_installed"] = native.state()
+    # The web player, which can also list things (state.music.browse).
+    web = {"access": True, "installed": True, "app": "Apple Music", "package": "web", "browse": True, "volume": 40}
+    for name, extra in [("music_web_starting", {"status": "starting"}), ("music_web_signed_out", {"status": "signed_out"}),
+                        ("music_web_ready", {"status": "ready"}),
+                        ("music_web_playing", {"status": "ready", "title": "Stick Season", "artist": "Noah Kahan",
+                                               "album": "Stick Season", "playing": True, "position_ms": 42000,
+                                               "duration_ms": 182000, "at": int(time.time() * 1000), "art_id": "c3d4"})]:
+        hub.music_state(json.dumps({**web, **extra}))
+        await asyncio.sleep(0.05)
+        states[name] = native.state()
+
+    # The house: two agents' devices in three rooms, every kind and state once, one pending, one failed.
+    from types import SimpleNamespace
+
+    class Muse:
+        async def send_chat(self, message, session_id=None, **options):
+            return {"ok": True, "status": 200, "response": {"accepted": True}}
+
+        async def send_image(self, image_bytes, mime_type, session_id=None, **options):
+            return {"ok": True, "status": 200, "response": {"accepted": True}}
+
+    for agent_id in ("bob", "pepper"):
+        hub.agents[agent_id].link = SimpleNamespace(session=Muse(), stop=lambda: None)
+    ago = int(time.time() * 1000) - 60_000
+    bob_devices = [
+        {"id": "kitchen-1", "name": "Kitchen lights", "room": "Kitchen", "kind": "light", "state": "on",
+         "level": 70, "can": ["toggle", "level"]},
+        {"id": "kitchen-plug", "name": "Coffee maker", "room": "Kitchen", "kind": "plug", "state": "off"},
+        {"id": "kitchen-fan", "name": "Range fan", "room": "Kitchen", "kind": "fan", "state": "idle",
+         "can": ["toggle", "level"], "level": 30, "value": "Low"},
+        {"id": "front", "name": "Front door", "room": "Hall", "kind": "lock", "state": "locked"},
+        {"id": "garage", "name": "Garage door", "room": "Hall", "kind": "other", "state": "closed",
+         "can": ["open", "close"]},
+        {"id": "hall-switch", "name": "Hall switch", "room": "Hall", "kind": "switch", "state": "unlocked"},
+        {"id": "thermo", "name": "Thermostat", "room": "Hall", "kind": "thermostat", "state": "running", "value": "68\u00b0"},
+        {"id": "hall-cam", "name": "Doorbell", "room": "Hall", "kind": "camera", "state": "unknown"},
+        {"id": "dim-lamp", "name": "Reading lamp", "room": "Den", "kind": "light", "state": "unavailable"},
+    ]
+    pepper_devices = [
+        {"id": "blind", "name": "Window blind", "room": "Den", "kind": "blind", "state": "open", "level": 100,
+         "can": ["open", "close", "level"]},
+        {"id": "speaker", "name": "Speaker", "room": "Den", "kind": "speaker", "state": "on", "value": "Playing",
+         "level": 40, "can": ["toggle", "level"]},
+        {"id": "tv", "name": "TV", "room": "Den", "kind": "tv", "state": "off"},
+        {"id": "vac", "name": "Vacuum", "kind": "vacuum", "state": "idle"},
+        {"id": "motion", "name": "Motion sensor", "room": "Hall", "kind": "sensor", "state": "closed", "value": "Clear"},
+        {"id": "kitchen-lamp", "name": "Kitchen lights", "room": "Kitchen", "kind": "light", "state": "on"},   # Bob's too
+    ]
+    for agent, devices, scenes in [
+        ("bob", bob_devices, [{"id": "dinner", "name": "Dinner"}]),
+        ("pepper", pepper_devices, [{"id": "movie", "name": "Movie night"}])]:
+        reply = await do(agent, "hub.house.set", {"devices": devices, "scenes": scenes})
+        assert reply["ok"], reply
+    await asyncio.sleep(0.05)
+    hub.agents["pepper"].house_devices["kitchen-lamp"]["updated_ms"] = ago     # Bob listed it later: shown once
+    hub.agents["bob"].house_devices["kitchen-1"]["updated_ms"] = ago + 30_000
+    hub.command(json.dumps({"cmd": "house", "agent": "pepper", "id": "tv", "action": "toggle"}))
+    await asyncio.sleep(0.05)
+    real_clock = hub._clock
+    hub._clock = lambda: real_clock() + 50              # the TV tap went unanswered for over 45 seconds
+    hub.tick()
+    hub.command(json.dumps({"cmd": "house", "agent": "bob", "id": "kitchen-1", "action": "level", "level": 40}))
+    await asyncio.sleep(0.05)
+    states["house"] = native.state()
+    assert [d["id"] for d in states["house"]["house"]["devices"] if d["pending"] or d["failed"]] == ["tv", "kitchen-1"]
+    hub._clock = real_clock
+    for agent in ("bob", "pepper"):
+        await do(agent, "hub.house.clear", {})
+
+    # The camera, while an agent is looking.
+    hub._agent_spec("bob")["permissions"]["camera"] = True
+    native.camera_delay = 0.4
+    looking = asyncio.create_task(do("bob", "hub.camera.look", {"why": "Checking whether the oven is still on"}))
+    await asyncio.sleep(0.05)
+    states["camera_looking"] = native.state()
+    reply = await looking
+    assert reply["ok"], reply
+    hub.camera = None
+    hub.feed = [item for item in hub.feed if item["kind"] != "camera"]
+    hub._agent_spec("bob")["permissions"]["camera"] = False
+    native.camera_delay = 0
+    for agent_id in ("bob", "pepper"):
+        hub.agents[agent_id].link = None
+    await asyncio.sleep(0.05)
+
+    # The house design, made the way an agent makes it.
+    reply = await do("pepper", "hub.design.set", {
+        "name": "Rainy evening", "note": "It is pouring, so everything went blue.", "theme": "rainy",
+        "layout": "family", "slots": {"corner": "message"},
+        "message": {"title": "Rain until nine", "text": "Soup weather."},
+        "pages": [{"title": "Game day", "template": "scoreboard",
+                   "countdown": {"label": "Kickoff", "minutes": 90},
+                   "figures": [{"label": "Lake Travis", "value": "8-1"}, {"label": "Westlake", "value": "7-2"}],
+                   "message": {"title": "Friday night", "text": "Leave by 6:15."}}]})
+    assert reply["ok"], reply
+    await asyncio.sleep(0.05)
+    states["designed"] = native.state()
+    reply = await do("bob", "hub.design.set", {
+        "name": "Sunday paper", "note": "Slow morning.", "keep": False, "theme": "sunday_paper", "layout": "classic"})
+    assert reply["ok"], reply
+    await asyncio.sleep(0.05)
+    states["designed_look_only"] = native.state()
+    # Every theme and every Home layout, for screenshots and the contract test.
+    from hubcore import design as rules, frameworks
+    gallery = {}
+    for theme, layout in [("linen", "focus"), ("sunday_paper", "newsroom"), ("greenhouse", "planner"),
+                          ("sunrise", "glance"), ("coast", "family"), ("midnight", "focus"), ("rainy", "family"),
+                          ("ember", "kitchen"), ("forest_night", "glance"), ("scoreboard", "newsroom"),
+                          ("blackboard", "planner")]:
+        look, _ = rules.look(frameworks.look_for(theme, None))
+        home = rules.layout(frameworks.home_for(layout, {}, {}), 0, need_clock=True)
+        gallery[f"{theme}-{layout}"] = {**hub.design, "id": f"g-{theme}", "name": f"{theme} / {layout}", "note": "",
+                                        "theme": theme, "layout": layout, "look": look, "home": home, "pages": []}
+    states["gallery"] = gallery
+    hub._stock_design()
+    await asyncio.sleep(0.05)
+    states["messages"] = [event for event in native.events if event["type"] in ("navigate", "toast")]
+
+    async def runner(**kw):
+        kw["view"].ready()
+        await asyncio.Event().wait()
+
+    hub._call_runner = runner
+    hub.command(json.dumps({"cmd": "pair_start", "agent": "bob"}))
+    await asyncio.sleep(0.05)
+    states["pairing"] = native.state()
+    hub.command(json.dumps({"cmd": "pair_cancel"}))
+    await asyncio.sleep(0.05)
+    hub.on_wake("hey pepper")
+    await asyncio.sleep(0.05)
+    states["call"] = native.state()
+    hub._end_call()
+    await asyncio.sleep(0.05)
+    states["busy"] = native.state()
+    await hub.shutdown()
+    out.write_text(json.dumps(states))
+
+
+if __name__ == "__main__":
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(main(Path(sys.argv[1]), Path(tmp)))

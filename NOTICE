@@ -1,0 +1,14 @@
+Muse Hub
+
+app/src/main/python/musegadget/ is the "musegadget" package from Meta's Muse
+Gadget SDK, copied unmodified from linux/src/musegadget at commit
+f2c702b123e97f4fecdaefb29ded17bb03fab0b0
+of https://github.com/facebookincubator/muse-gadget-sdk
+Copyright (c) Meta Platforms, Inc. and affiliates. Licensed under the Apache
+License, Version 2.0 (app/src/main/python/musegadget/LICENSE).
+
+gradlew, gradlew.bat and gradle/wrapper/ are the Gradle wrapper (Apache 2.0),
+taken from the same repository's android/musegadgetstest sample.
+
+The wake word model downloaded by build.sh (vosk-model-small-en-us-0.15) is
+from the Vosk project, https://alphacephei.com/vosk/models, Apache 2.0.

@@ -113,18 +113,46 @@ class HubCamera(private val context: Context) {
         else (info.orientation + device) % 360
     }
 
+    /**
+     * Shrink the shot to a JPEG small enough to post inline. The link to Muse
+     * carries a request body inline only up to 64 KiB; anything bigger goes
+     * through the chunked upload, which Muse has refused every photo sent
+     * that way, so the picture must fit in about 40 KiB once base64-encoded
+     * into the request. Start at 1280 px / quality 80 (the old behaviour) and
+     * step down until one fits; if none does, return the smallest attempt so
+     * the photo is still as useful as it can be. Never changes the capture:
+     * the picture is taken first, this only compresses it.
+     */
     private fun shrink(jpeg: ByteArray, degrees: Int): ByteArray {
         val full = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return ByteArray(0)
-        val scale = minOf(1f, LONG_SIDE.toFloat() / maxOf(full.width, full.height))
+        try {
+            var smallest = ByteArray(0)
+            for ((longSide, quality) in SHRINK_STEPS) {
+                val out = compress(full, longSide, degrees, quality)
+                if (out.isEmpty()) continue
+                if (smallest.isEmpty() || out.size < smallest.size) smallest = out
+                if (out.size <= TARGET_BYTES) return out
+            }
+            return if (smallest.isNotEmpty() && smallest.size <= MAX_BYTES) smallest else ByteArray(0)
+        } finally {
+            full.recycle()
+        }
+    }
+
+    /** One JPEG pass from the decoded shot, scaled to [longSide] and rotated upright. */
+    private fun compress(full: Bitmap, longSide: Int, degrees: Int, quality: Int): ByteArray {
+        val scale = minOf(1f, longSide.toFloat() / maxOf(full.width, full.height))
         val matrix = Matrix()
         matrix.postScale(scale, scale)
         if (degrees != 0) matrix.postRotate(degrees.toFloat())
         val upright = Bitmap.createBitmap(full, 0, 0, full.width, full.height, matrix, true)
         val out = ByteArrayOutputStream()
-        upright.compress(Bitmap.CompressFormat.JPEG, 80, out)
-        if (upright !== full) upright.recycle()
-        full.recycle()
-        return if (out.size() <= MAX_BYTES) out.toByteArray() else ByteArray(0)
+        try {
+            upright.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        } finally {
+            if (upright !== full) upright.recycle()
+        }
+        return out.toByteArray()
     }
 
     companion object {
@@ -132,5 +160,10 @@ class HubCamera(private val context: Context) {
         private const val LONG_SIDE = 1280
         private const val SETTLE_MS = 700L
         private const val MAX_BYTES = 2 * 1024 * 1024
+        // Target size for a photo: small enough that the base64 request body stays
+        // under the link's 64 KiB inline limit (see shrink). Long side in pixels
+        // and JPEG quality, best first, down to the smallest useful photo.
+        private const val TARGET_BYTES = 40 * 1024
+        private val SHRINK_STEPS = listOf(1280 to 80, 800 to 70, 640 to 65, 480 to 60, 320 to 50)
     }
 }

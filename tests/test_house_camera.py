@@ -3,6 +3,7 @@
 import asyncio
 import copy
 import json
+import logging
 import re
 import threading
 
@@ -849,6 +850,20 @@ def test_a_camera_that_raises_or_a_photo_muse_will_not_take_is_a_refusal_not_a_c
         reply = await call(hub, "bob", "hub.camera.look", {})
         assert reply["ok"] is False and "no connection to Muse" in reply["error"]
         assert len(native.named("cameraShot")) == before
+    run(scenario())
+
+
+def test_a_refused_photo_logs_the_http_status_and_the_photo_size(tmp_path, native, monkeypatch, caplog):
+    async def scenario():
+        hub, clock, sessions = await boot(tmp_path, native, monkeypatch)
+        allow(hub, "bob", camera=True)
+        sessions["bob"].accept = False                      # Muse answers 503 to the photo
+        with caplog.at_level(logging.WARNING, logger="hubcore.control"):
+            reply = await call(hub, "bob", "hub.camera.look", {})
+        assert reply["ok"] is False and "Muse did not accept the photo" in reply["error"]
+        assert len(sessions["bob"].images) == 1
+        lines = [record.getMessage() for record in caplog.records]
+        assert any("status 503" in line and f"{len(JPEG)} bytes" in line for line in lines), lines
     run(scenario())
 
 

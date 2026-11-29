@@ -729,6 +729,12 @@ decides to. There is no video and nothing is stored on the tablet.
 `hub.camera.look {camera?: "front" | "back", why?}`: the hub takes a photo
 (default front, JPEG, at most 1280 px on the long side) and posts it to that
 agent in the hub chat as an image, with one line saying which camera and when.
+The photo is shrunk until it is about 40 KiB (1280 px / quality 80 first,
+then smaller and lower quality down to 320 px / quality 50), because the link
+to Muse carries a request body inline only up to 64 KiB and a bigger photo
+goes through the chunked upload, which Muse has refused. A refusal is logged
+with the HTTP status and the photo's size, so the next failure says what
+Muse objected to.
 `why` (at most 80 characters) is shown on screen. Refused when the permission
 is off, when the tablet has no camera or the app is not allowed to use it, and
 when the agent asks more often than once every 8 seconds or 30 times an hour.

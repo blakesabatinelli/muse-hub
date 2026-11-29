@@ -1162,7 +1162,12 @@ class AgentControl:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("%s: a camera photo was not accepted (%s)", agent_id, type(exc).__name__)
+                # The refusal may carry the HTTP status (RequestRejected.status):
+                # log it with the photo's size, so the next failure says whether
+                # Muse refused the request itself and how big the photo was.
+                status = getattr(exc, "status", None)
+                log.warning("%s: a camera photo was not accepted (status %s, %d bytes)",
+                            agent_id, status if status is not None else "unknown", len(data))
                 raise Refused("Muse did not accept the photo. Try once more later.") from None
             return {"sent": True}
         finally:

@@ -4,6 +4,12 @@
 #   ./build.sh            build dist/muse-hub-debug.apk
 #   ./build.sh --install  build, then install and launch on the tablet over adb
 #
+# The hubs follow the git repository (docs/PROTOCOL.md, "Live updates"), so a
+# build first commits what changed here, takes in what the agents pushed, and
+# pushes: what gets installed is then exactly a commit the repository has.
+# HUB_NO_GIT=1 skips that; the tablet then ignores the repository until a
+# later build.
+#
 # Needs network access to Google's Android repository, Maven Central,
 # chaquo.com and alphacephei.com. On a Mac with Homebrew it installs what is
 # missing (JDK 17, Python 3.11, the Android command-line tools); otherwise it
@@ -122,6 +128,26 @@ if [ ! -f "$MODEL_DIR/am/final.mdl" ]; then
   mv "$tmp/$MODEL_NAME" "$MODEL_DIR"
 fi
 
+# -- The repository ---------------------------------------------------------------------
+if [ "${HUB_NO_GIT:-}" != 1 ] && have git && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [ -n "$(git status --porcelain)" ]; then
+    version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)"
+    say "Committing the changes on this computer (build $version)"
+    git add -A
+    git commit -q -m "Build $version from this computer"
+  fi
+  if git remote get-url origin >/dev/null 2>&1; then
+    say "Taking in what was pushed to the repository, then pushing"
+    if ! git pull --rebase -q; then
+      git rebase --abort >/dev/null 2>&1 || true
+      die "The repository has changes that clash with the ones here. Nothing was built. Resolve it with git (git pull --rebase), or rerun with HUB_NO_GIT=1 to build what is on this computer."
+    fi
+    git push -q || say "WARNING: could not push. The tablet will run this build and ignore the repository until a later build is pushed."
+  fi
+fi
+# What this build ships, for the hub to compare the repository against.
+"$HUB_BUILD_PYTHON" tools/built-hashes.py
+
 # -- Build ------------------------------------------------------------------------------
 say "Building (the first run downloads Gradle and dependencies; allow several minutes)"
 chmod +x gradlew
@@ -154,7 +180,7 @@ if [ "$INSTALL" = 1 ]; then
     [ -n "$pid" ] || exit 0
     "$ADB" logcat -c >/dev/null 2>&1 || true
     "$ADB" logcat -v time --pid="$pid" 2>/dev/null \
-      | sed -lE 's/mgst_[A-Za-z0-9_-]+/mgst_<hidden>/g' > ../hub-watch.txt &
+      | sed -lE 's/mgst_[A-Za-z0-9_-]+/mgst_<hidden>/g; s/(github_pat|gh[pousr])_[A-Za-z0-9_]+/<hidden>/g' > ../hub-watch.txt &
     capture=$!
     sleep 1200
     kill "$capture" 2>/dev/null

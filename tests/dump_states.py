@@ -224,6 +224,33 @@ async def main(out: Path, work: Path) -> None:
     hub._end_call()
     await asyncio.sleep(0.05)
     states["busy"] = native.state()
+
+    # Live updates: what hubboot would report, stubbed for this dump only.
+    import types
+    real_hubboot = sys.modules.get("hubboot")
+    stub = types.ModuleType("hubboot")
+    stub.request = lambda action: None
+    sys.modules["hubboot"] = stub
+    stamp = int(time.time() * 1000)
+    base = {"enabled": True, "repo": "owner/muse-hub", "branch": "main", "checked_ms": stamp - 20_000, "problem": ""}
+    for name, report in [
+        ("live_running", {**base, "state": "live", "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+                          "message": "Bigger clock on Home", "author": "Bob", "at_ms": stamp - 3_600_000,
+                          "previous": True, "last_bad": None}),
+        ("live_undone", {**base, "state": "factory", "sha": "", "message": "", "author": "", "at_ms": 0,
+                         "previous": False,
+                         "last_bad": {"sha": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", "message": "Wider clock",
+                                      "author": "Ann",
+                                      "why": "ImportError: cannot import name 'clock_face' (hubcore/core.py:212)"}})]:
+        stub.status = lambda report=report: report
+        hub.tick()
+        await asyncio.sleep(0.05)
+        states[name] = native.state()
+        assert states[name]["live"] == report
+    if real_hubboot is None:
+        del sys.modules["hubboot"]
+    else:
+        sys.modules["hubboot"] = real_hubboot
     await hub.shutdown()
     out.write_text(json.dumps(states))
 

@@ -188,6 +188,10 @@ class Hub(AgentControl):
     def _now_ms() -> int:
         return now_ms()
 
+    def busy(self) -> bool:
+        """A conversation is running or a pairing is in progress. Any thread; a plain read."""
+        return bool(self.call or self.pairing)
+
     # -- Lifecycle --------------------------------------------------------------
 
     def start_thread(self) -> None:
@@ -1060,6 +1064,8 @@ class Hub(AgentControl):
                 self._interact(message)
             elif cmd == "house":
                 self._house_ui(message)
+            elif cmd == "live":
+                self._live_ui(message.get("action"))
             elif cmd == "house_seen":
                 self._house_seen()
             elif cmd == "house_setup":

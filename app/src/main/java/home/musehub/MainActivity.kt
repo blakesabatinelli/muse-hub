@@ -51,6 +51,8 @@ class MainActivity : Activity() {
     // Apple Music's web player, for tablets Apple's own app no longer supports.
     private lateinit var music: WebMusic
     private var askedForCamera = false
+    private var uiRootNow = ""                  // where the page on screen came from; "" is the app itself
+    private var uiBase = ASSET_ROOT
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +64,11 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.blockNetworkLoads = true
         web.settings.allowContentAccess = false
+        // Live updates keep the screens in the app's own files, so the page may be a file. A page
+        // still cannot read other files from script.
+        web.settings.allowFileAccess = true
+        web.settings.allowFileAccessFromFileURLs = false
+        web.settings.allowUniversalAccessFromFileURLs = false
         web.settings.setSupportZoom(false)
         web.settings.textZoom = 100
         web.overScrollMode = View.OVER_SCROLL_NEVER
@@ -70,10 +77,13 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(JsBridge(), "HubNative")
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                !request.url.toString().startsWith(ASSET_ROOT)      // never leave the bundled UI
+                !request.url.toString().startsWith(uiBase)          // never leave the hub's own screens
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (!url.startsWith(uiBase)) return
                 pageReady = true
+                HubBus.loadedRoot = uiRootNow
+                if (HubBus.uiRoot == uiRootNow) HubBus.uiReady?.invoke()
                 HubBus.fatal?.let { deliver(toast(it)) }
                 HubBus.command("{\"cmd\":\"get_state\"}")
             }
@@ -98,7 +108,8 @@ class MainActivity : Activity() {
         HubBus.webMusic = { action, arg -> runOnUiThread { music.command(action, arg) } }
         HubBus.webMusicRefresh = { runOnUiThread { music.refresh() } }
         music.restore()
-        web.loadUrl(ASSET_ROOT + "index.html")
+        HubBus.showUi = { wanted -> runOnUiThread { if (wanted != uiRootNow || !pageReady) loadUi(wanted) } }
+        loadUi(HubBus.uiRoot ?: "")
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startHub()
@@ -110,6 +121,14 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == MIC_REQUEST) startHub()     // without the mic the hub still shows its screens
+    }
+
+    /** Show the screens from [wanted]: a folder of a live update, or "" for the ones inside the app. */
+    private fun loadUi(wanted: String) {
+        uiRootNow = wanted
+        uiBase = if (wanted.isEmpty()) ASSET_ROOT else "file://" + wanted.trimEnd('/') + "/"
+        pageReady = false
+        web.loadUrl(uiBase + "index.html")
     }
 
     private fun startHub() {
@@ -157,6 +176,8 @@ class MainActivity : Activity() {
         HubBus.toScreen = null
         HubBus.openArticle = null
         HubBus.closeArticle = null
+        HubBus.showUi = null
+        HubBus.loadedRoot = null
         HubBus.webMusic = null
         HubBus.webMusicRefresh = null
         music.destroy()

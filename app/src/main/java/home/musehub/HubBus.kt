@@ -27,6 +27,17 @@ object HubBus {
     @Volatile var webMusicRefresh: (() -> Unit)? = null
     @Volatile var webMusicState: ((String) -> Unit)? = null
 
+    /**
+     * Live updates (docs/PROTOCOL.md). [uiRoot] is the folder the screens should come from, "" for the
+     * ones inside the app, null until the loader has started; [loadedRoot] is where the page on screen
+     * came from. The activity sets [showUi]; the service sets [uiReady], which tells the loader a page
+     * from the right place is up.
+     */
+    @Volatile var uiRoot: String? = null
+    @Volatile var loadedRoot: String? = null
+    @Volatile var showUi: ((String) -> Unit)? = null
+    @Volatile var uiReady: (() -> Unit)? = null
+
     /** Shown by the screen when the core could not start at all. */
     @Volatile var fatal: String? = null
 

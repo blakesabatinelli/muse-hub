@@ -43,6 +43,38 @@ for slot in bob pepper; do
   changed=1
 done
 
+# Live updates: a read-only token for the repository the hubs follow, and which repository
+# that is (default: this project's origin, branch main).
+#   HUB_REPO_TOKEN=github_pat_...     fine-grained, Contents: Read-only, this repository only
+#   HUB_REPO=owner/name               optional
+#   HUB_BRANCH=main                   optional
+value() { grep -E "^[[:space:]]*$1=" "$FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]"'"'"'' || true; }
+repo_token="$(value HUB_REPO_TOKEN)"
+if [ -n "$repo_token" ]; then
+  printf '%s' "$repo_token" | grep -Eq '^(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})$' \
+    || die "HUB_REPO_TOKEN does not look like a GitHub token."
+  repo="$(value HUB_REPO)"
+  if [ -z "$repo" ]; then
+    repo="$(git remote get-url origin 2>/dev/null | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##' || true)"
+  fi
+  printf '%s' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' \
+    || die "Set HUB_REPO=owner/name in $FILE (could not work it out from git)."
+  branch="$(value HUB_BRANCH)"; branch="${branch:-main}"
+  printf '%s' "$branch" | grep -Eq '^[A-Za-z0-9_./-]+$' || die "HUB_BRANCH has characters a branch name cannot have."
+  wanted="{\"repo\": \"$repo\", \"branch\": \"$branch\"}"
+  have_token="$(in_app "cat files/live/repo_token 2>/dev/null" | tr -d '[:space:]' || true)"
+  have_config="$(in_app "cat files/live/config.json 2>/dev/null" || true)"
+  if [ "$have_token" = "$repo_token" ] && [ "$have_config" = "$wanted" ]; then
+    echo "repository: $repo ($branch), token already on the tablet."
+  else
+    in_app "mkdir -p files/live && cat > files/live/repo_token && chmod 600 files/live/repo_token" <<<"$repo_token"
+    in_app "cat > files/live/config.json" <<<"$wanted"
+    echo "repository: $repo ($branch), token saved. The hub picks it up within a minute."
+  fi
+else
+  echo "repository: no HUB_REPO_TOKEN line in $FILE, live updates left as they are."
+fi
+
 if [ "$changed" = 1 ]; then
   "$ADB" shell am force-stop "$PKG"
   "$ADB" shell am start -n "$PKG/.MainActivity" >/dev/null

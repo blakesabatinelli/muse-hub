@@ -1560,6 +1560,7 @@ html[data-pbar] .toasts { bottom: calc(var(--s5) + var(--pbar-h)); }
 .sure-backdrop { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; padding: var(--s5); background: var(--scrim); }
 .sure { width: min(520px, 100%); display: flex; flex-direction: column; gap: var(--s5); padding: var(--s5); background: var(--surface); color: var(--ink); border: 1px solid var(--hairline); border-radius: var(--r2); }
 .sure-t { font-size: var(--t3); font-weight: 500; line-height: 1.2; overflow-wrap: anywhere; }
+.sure-p { font-size: var(--t1); line-height: 1.4; color: var(--ink-2); margin-top: calc(var(--s3) * -1); overflow-wrap: anywhere; }
 .sure-btns { display: flex; gap: var(--s3); }
 .sure-btns .btn { flex: 1 1 0; min-height: 64px; }
 
@@ -1582,3 +1583,23 @@ html[data-pbar] .toasts { bottom: calc(var(--s5) + var(--pbar-h)); }
 .hs-setup-t { font-size: var(--t1); line-height: 1.4; color: var(--ink-2); }
 .hs-setup-b { display: flex; flex-wrap: wrap; gap: var(--s3); margin-top: var(--s4); }
 .hs-setup-b .btn { min-height: 56px; }
+
+/* ============================================================ settings: Live updates (docs/PROTOCOL.md, "Live updates") */
+
+.lv { min-width: 0; }
+.lv > .set-h:first-child { margin-top: var(--s6); padding-top: var(--s5); border-top: 1px solid var(--hairline); }
+.lv-line { font-size: var(--t1); line-height: 1.4; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
+.lv-main { display: flex; align-items: center; gap: var(--s3); font-weight: 500; color: var(--ink); }
+.lv-main .lv-t { min-width: 0; overflow-wrap: anywhere; }
+.lv-work { opacity: .8; }
+.lv-sub { margin-top: 2px; font-size: var(--t0); line-height: 1.4; color: var(--ink-3); overflow-wrap: anywhere; }
+.lv-gap { margin-top: var(--s2); }
+.lv-note { margin-top: var(--s4); padding: var(--s3) var(--s4); border: 1px solid var(--hairline-2); border-left: 3px solid var(--warn); border-radius: var(--r1); background: var(--surface-raised); min-width: 0; }
+.lv-note-t { font-size: var(--t1); font-weight: 500; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
+.lv-why { margin-top: var(--s2); font-family: "Roboto Mono", "Droid Sans Mono", monospace; font-size: var(--t0); line-height: 1.4; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lv-btns { display: flex; flex-wrap: wrap; gap: var(--s3); margin-top: var(--s4); }
+.lv-btns .btn { min-height: 56px; }
+.lv-sw { min-height: 56px; margin-top: var(--s3); }
+.lv-sw input[type="checkbox"] { width: 56px; height: 56px; }
+.lv-sw input[type="checkbox"]::before { inset: 14px; }
+.lv-sw input[type="checkbox"]:checked::after { left: 23px; top: 18px; }

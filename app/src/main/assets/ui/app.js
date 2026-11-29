@@ -338,7 +338,8 @@
     play: SV + '<path d="M8 5.5v13l11-6.5z"/></svg>',
     pause: SV + '<path d="M8.5 5.5v13M15.5 5.5v13"/></svg>',
     camera: SV + '<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.2-2h5.6L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg>',
-    bulb: SV + '<path d="M12 3.5a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3.5z"/><path d="M9.5 19.2h5M10.5 21.5h3"/></svg>'
+    bulb: SV + '<path d="M12 3.5a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3.5z"/><path d="M9.5 19.2h5M10.5 21.5h3"/></svg>',
+    update: SV + '<path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5"/><path d="M5 19.5h14"/></svg>'
   };
   var RAIL_ICONS = [
     SV + '<path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V19a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.5"/><path d="M10 20v-5h4v5"/></svg>',
@@ -354,7 +355,8 @@
     reply: ['Reply', ICONS.reply],
     timer: ['Timer', ICONS.timer],
     handoff: ['Handoff', ICONS.handoff],
-    camera: ['Camera', ICONS.camera]
+    camera: ['Camera', ICONS.camera],
+    update: ['Update', ICONS.update]
   };
 
   function emptyState(iconKey, title, sub) {
@@ -936,7 +938,7 @@
   function feedMeta(f, kind, now) {
     var meta = el('div', 'meta');
     meta.setAttribute('title', KINDS[kind][0]);
-    if (kind === 'camera') meta.appendChild(icon(ICONS.camera, 'meta-ico'));
+    if (kind === 'camera' || kind === 'update') meta.appendChild(icon(KINDS[kind][1], 'meta-ico'));
     var who;
     if (kind === 'handoff') {
       /* a card one agent left for the other: "From Bob" in the sender's color; the card itself sits in the receiver's color */
@@ -1800,14 +1802,21 @@
     if (houseSure(d, act)) openSure(d, act); else sendHouse(d, act);
   }
 
-  /* the confirmation sheet: nothing is sent until the verb is tapped */
+  /* the confirmation sheet: nothing is sent until the verb is tapped. It is the House page's, and Settings uses it for
+   * going back to an earlier version (hs.sure.live is then the action, with its own question and line) */
   function openSure(d, act) {
     var verb = act === 'unlock' ? 'Unlock' : 'Open';
     hs.sure = { agent: d.agent, id: d.id, act: act };
     setText($('sureT'), verb + ' ' + d.name + '?');
     setText($('sureYes'), verb);
+    paintSureNote('');
     $('houseSure').hidden = false;
     $('sureNo').focus();
+  }
+  function paintSureNote(t) {
+    var p = $('sureP');
+    setText(p, t);
+    if (p.hidden === !!t) p.hidden = !t;
   }
   function closeSure() {
     hs.sure = null;
@@ -1819,7 +1828,9 @@
     return null;
   }
   function sureGo() {
-    var q = hs.sure, d = q ? houseDeviceBy(q.agent, q.id) : null;
+    var q = hs.sure;
+    if (q && q.live) { closeSure(); liveGo(q.live); return; }
+    var d = q ? houseDeviceBy(q.agent, q.id) : null;
     closeSure();
     if (d && !houseBlocked(d) && d.can.indexOf(q.act) >= 0) sendHouse(d, q.act);
   }
@@ -1827,6 +1838,7 @@
   function checkSure() {
     var q = hs.sure;
     if (!q) return;
+    if (q.live) { if (!settingsOpen || !liveCan(q.live) || (S && S.call) || curTheme === 'night') closeSure(); return; }
     var d = houseDeviceBy(q.agent, q.id);
     if (!d || houseBlocked(d) || !houseOn || (S && S.call) || curTheme === 'night') closeSure();
   }
@@ -2945,6 +2957,159 @@
     box.appendChild(list);
   }
 
+  /* The "Live updates" section (docs/PROTOCOL.md, "Live updates"). state.live is untrusted: null, absent or anything that is not a
+   * shape of it means no section at all. Its buttons and switch act at once (never through Save) and are not part of the settings
+   * draft, so they work while the draft has changes. Texts are rewritten only when they differ, and the relative times follow the
+   * minute tick. */
+  var LIVE_STATES = ['factory', 'live', 'trying'];
+  var LIVE_PROBLEMS = ['no_token', 'offline', 'refused', 'bad_bundle'];
+  var LIVE_PROBLEM_TEXT = {
+    no_token: 'No repository token on this tablet. Run tools/load-tokens.sh from the computer.',
+    offline: 'Could not reach GitHub. It will try again.',
+    refused: 'GitHub refused the token. Check that it can read this repository.',
+    bad_bundle: 'The newest commit could not be used. See below.'
+  };
+  var liveCheckUntil = 0, liveActUntil = 0;
+  function liveStr(v, n) { v = typeof v === 'string' ? v.replace(/\r\n?/g, '\n') : ''; return v.length > n ? v.slice(0, n) : v; }
+  function liveLine(v, n) { return liveStr(String(typeof v === 'string' ? v : '').split('\n')[0], n).trim(); }
+  function liveSha(v) { v = typeof v === 'string' ? v.trim().slice(0, 40) : ''; return /^[0-9a-fA-F]{1,40}$/.test(v) ? v : ''; }
+  function liveMs(v) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : 0; }
+  function liveOf() {
+    var l = S && S.live;
+    if (!isObj(l)) return null;
+    var st = LIVE_STATES.indexOf(l.state) >= 0 ? l.state : '';
+    if (typeof l.enabled !== 'boolean' && !st) return null;
+    var b = null;
+    if (isObj(l.last_bad)) {
+      b = { sha: liveSha(l.last_bad.sha), message: liveLine(l.last_bad.message, 120), author: liveLine(l.last_bad.author, 60), why: liveStr(l.last_bad.why, 300) };
+      if (!b.sha && !b.message && !b.author && !b.why.trim()) b = null;
+    }
+    return {
+      enabled: l.enabled === true, repo: liveLine(l.repo, 100), branch: liveLine(l.branch, 60), state: st || 'factory',
+      sha: liveSha(l.sha), message: liveLine(l.message, 120), author: liveLine(l.author, 60), at_ms: liveMs(l.at_ms),
+      previous: l.previous === true, checked_ms: liveMs(l.checked_ms),
+      problem: LIVE_PROBLEMS.indexOf(l.problem) >= 0 ? l.problem : '', last_bad: b
+    };
+  }
+  function liveAgo(ts) {
+    var s = Math.max(0, (nowMs() - ts) / 1000);
+    if (s < 45) return 'just now';
+    var m = Math.round(s / 60);
+    if (m < 60) return m + (m === 1 ? ' minute ago' : ' minutes ago');
+    var h = Math.round(m / 60);
+    if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago');
+    var d = Math.round(h / 24);
+    return d + (d === 1 ? ' day ago' : ' days ago');
+  }
+  function liveCan(action) {
+    var L = liveOf();
+    return !!L && (action === 'previous' ? L.previous : action === 'factory' ? L.state !== 'factory' : false);
+  }
+  function liveTexts(L) {
+    var run, by = '', sha7 = L.sha.slice(0, 7);
+    if (L.state === 'factory') run = 'Running the version installed on this tablet.';
+    else {
+      run = (L.state === 'trying' ? 'Trying' : 'Running') + (sha7 ? ' ' + sha7 : '') + (L.message ? ': ' + L.message : '');
+      if (L.state === 'live') by = [L.author ? 'by ' + L.author : '', L.at_ms ? liveAgo(L.at_ms) : ''].filter(Boolean).join(', ');
+    }
+    var repo = L.enabled ? 'Following ' + (L.repo || 'the repository') + (L.branch ? ' (' + L.branch + ')' : '') : 'Not following the repository';
+    var last = L.problem ? LIVE_PROBLEM_TEXT[L.problem] : (L.checked_ms ? 'Checked ' + liveAgo(L.checked_ms) : 'Not checked yet');
+    var note = '', why = '';
+    if (L.last_bad) {
+      var bd = L.last_bad;
+      note = 'Undone: ' + [bd.sha.slice(0, 7), bd.message ? '"' + bd.message + '"' : '', bd.author ? 'by ' + bd.author : ''].filter(Boolean).join(' ');
+      why = bd.why;
+    }
+    return { run: run, by: by, repo: repo, last: last, note: note, why: why };
+  }
+  function buildLiveSection() {
+    var sec = el('div', 'lv');
+    sec.id = 'liveSection';
+    sec.appendChild(el('h3', 'set-h', 'Live updates'));
+    var run = el('p', 'lv-line lv-main');
+    run.id = 'live-run';
+    run.appendChild(el('span', 'lv-t'));
+    var mk = workMark('hs-work lv-work', 'Working');
+    mk.hidden = true;
+    run.appendChild(mk);
+    sec.appendChild(run);
+    var by = el('p', 'lv-sub'); by.id = 'live-by'; sec.appendChild(by);
+    var repo = el('p', 'lv-line lv-gap'); repo.id = 'live-repo'; sec.appendChild(repo);
+    var last = el('p', 'lv-line lv-gap'); last.id = 'live-last'; sec.appendChild(last);
+    var note = el('div', 'lv-note');
+    note.id = 'live-note';
+    note.appendChild(el('p', 'lv-note-t')).id = 'live-note-t';
+    note.appendChild(el('p', 'lv-why')).id = 'live-note-why';
+    sec.appendChild(note);
+    var bar = el('div', 'lv-btns');
+    bar.appendChild(btn('Check now', null, liveCheck, 'live-btn-check'));
+    bar.appendChild(btn('Previous version', null, function () { openLiveSure('previous'); }, 'live-btn-previous'));
+    bar.appendChild(btn('Factory version', null, function () { openLiveSure('factory'); }, 'live-btn-factory'));
+    sec.appendChild(bar);
+    var row = el('label', 'a-sw lv-sw');
+    row.appendChild(el('span', 'a-sw-t', 'Follow the repository'));
+    var sw = document.createElement('input');
+    sw.type = 'checkbox'; sw.id = 'live-follow';
+    sw.setAttribute('role', 'switch');
+    sw.addEventListener('change', function () { send({ cmd: 'live', action: sw.checked ? 'enable' : 'disable' }); });
+    row.appendChild(sw);
+    sec.appendChild(row);
+    return sec;
+  }
+  /* the section comes and goes with state.live; the texts and the buttons follow it in place (no rebuild, so a tap is never lost) */
+  function updateLiveBox() {
+    if (!settingsOpen) return;
+    var L = liveOf(), sec = $('liveSection');
+    if (!L) { if (sec) sec.parentNode.removeChild(sec); return; }
+    if (!sec) {
+      var after = $('designBox'), body = $('sheetBody');
+      sec = buildLiveSection();
+      body.insertBefore(sec, after ? after.nextSibling : body.firstChild);
+    }
+    var t = liveTexts(L), now = Date.now();
+    function hide(id, h) { var n = $(id); if (n.hidden !== h) n.hidden = h; }
+    setText(sec.querySelector('.lv-t'), t.run);
+    var wk = sec.querySelector('.lv-work');
+    if (wk.hidden !== (L.state !== 'trying')) wk.hidden = L.state !== 'trying';
+    setText($('live-by'), t.by); hide('live-by', !t.by);
+    setText($('live-repo'), t.repo);
+    setText($('live-last'), t.last);
+    setText($('live-note-t'), t.note); setText($('live-note-why'), t.why);
+    hide('live-note-why', !t.why);
+    hide('live-note', !t.note && !t.why);
+    function off(id, v) { var n = $(id); if (n.disabled !== v) n.disabled = v; }
+    off('live-btn-check', L.problem === 'no_token' || now < liveCheckUntil);
+    hide('live-btn-previous', !L.previous);
+    hide('live-btn-factory', L.state === 'factory');
+    off('live-btn-previous', now < liveActUntil); off('live-btn-factory', now < liveActUntil);
+    var sw = $('live-follow');
+    if (sw.checked !== L.enabled) sw.checked = L.enabled;
+  }
+  /* a button that was just used rests for 3 seconds */
+  function liveRest() { setTimeout(updateLiveBox, 3050); }
+  function liveCheck() {
+    var L = liveOf();
+    if (!L || L.problem === 'no_token' || Date.now() < liveCheckUntil) return;
+    liveCheckUntil = Date.now() + 3000;
+    send({ cmd: 'live', action: 'check' });
+    updateLiveBox(); liveRest();
+  }
+  function openLiveSure(action) {
+    if (!liveCan(action)) return;
+    hs.sure = { live: action };
+    setText($('sureT'), action === 'previous' ? 'Go back to the previous version?' : 'Go back to the version installed on this tablet?');
+    paintSureNote('The hub restarts. A newer commit will be followed again.');
+    setText($('sureYes'), 'Go back');
+    $('houseSure').hidden = false;
+    $('sureNo').focus();
+  }
+  function liveGo(action) {
+    if (!liveCan(action) || Date.now() < liveActUntil) return;
+    liveActUntil = Date.now() + 3000;
+    send({ cmd: 'live', action: action });
+    updateLiveBox(); liveRest();
+  }
+
   function buildSettings() {
     var body = $('sheetBody');
     clear(body);
@@ -2954,6 +3119,7 @@
     body.appendChild(dbox);
     designSig = null;
     updateDesignBox();
+    updateLiveBox();
     body.appendChild(el('h3', 'set-h', 'Assistants'));
     var grid = el('div', 'agent-grid');
     draft.agents.forEach(function (a) { grid.appendChild(buildAgentCard(a)); });
@@ -3156,6 +3322,7 @@
     updateAgentCalLines();
     updateFeedHealth();
     updateDesignBox();
+    updateLiveBox();
     tickPair();
   }
   function cssId(id) { return String(id).replace(/[^A-Za-z0-9_-]/g, '\\$&'); }
@@ -3247,6 +3414,7 @@
     reportUi();
   }
   function closeSettings() {
+    if (hs.sure && hs.sure.live) closeSure();
     settingsOpen = false;
     draft = null;
     feedReset = null;
@@ -4440,7 +4608,7 @@
         applyShift();
       renderClock();
       refreshAges();
-      if (settingsOpen) updateAgentCalLines();
+      if (settingsOpen) { updateAgentCalLines(); updateLiveBox(); }
       if (S) { renderCalendar(); renderFeed(); renderDesign(); renderMusic(); }
       updateNow();
     }

@@ -264,7 +264,7 @@ function sourceChecks() {
 
 
   /* ---------------------------------------------------------------- errors in every scenario */
-  const scenarios = ['', 'call-listening', 'call-speaking', 'unpaired', 'pairing', 'night', 'settings', 'agent-calendar-none', 'agent-calendar-waiting', 'dark', 'light', 'page-calendar', 'page-calendar-agenda', 'page-cards', 'page-news', 'page-weather', 'agents', 'agents-view', 'prompt-ask', 'prompt-open', 'music', 'music-setup', 'music-empty', 'music-web', 'music-web-playing', 'music-web-signedout', 'music-web-starting', 'house', 'house-empty', 'camera'];
+  const scenarios = ['', 'call-listening', 'call-speaking', 'unpaired', 'pairing', 'night', 'settings', 'agent-calendar-none', 'agent-calendar-waiting', 'dark', 'light', 'page-calendar', 'page-calendar-agenda', 'page-cards', 'page-news', 'page-weather', 'agents', 'agents-view', 'prompt-ask', 'prompt-open', 'music', 'music-setup', 'music-empty', 'music-web', 'music-web-playing', 'music-web-signedout', 'music-web-starting', 'house', 'house-empty', 'camera', 'live', 'live-factory'];
   const WANT = { 'page-calendar': 1, 'page-calendar-agenda': 1, 'page-cards': 2, 'page-news': 3, 'page-weather': 4 };
   for (const vk of ['960x600', '1280x800', '600x960']) {
     for (const sc of scenarios) {
@@ -6587,6 +6587,548 @@ function sourceChecks() {
       return a.length === 2 && /kind-card/.test(a[0][0]) && /kind-camera/.test(a[1][0]) && eq(c, [{ cmd: 'dismiss', id: 'cam4' }]) ? true : JSON.stringify([a, c]);
     });
     await check('v13 feed: no console errors with camera items', () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+  }
+
+  /* ---------------------------------------------------------------- v14: live updates (docs/PROTOCOL.md, "Live updates") */
+  {
+  const P800 = VP['800x1280'];
+  const SHOTS14 = '/tmp/live-shots';
+  fs.mkdirSync(SHOTS14, { recursive: true });
+  const MINUTE = 60000, HOURMS = 3600000;
+  const SHA = '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b';
+  const SHA_BAD = '9d41e07c2b8a5f3e6d1c0b9a8f7e6d5c4b3a2f1e';
+  const LV = (o) => Object.assign({ enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'live', sha: SHA, message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera',
+    at_ms: NOWMS - 5 * MINUTE, previous: true, checked_ms: NOWMS - 2 * MINUTE, problem: '', last_bad: null }, o);
+  const BAD = (o) => Object.assign({ sha: SHA_BAD, message: 'Add a faster weather refresh', author: 'Jo Park', why: 'ImportError: cannot import name fetch_now\nhubcore/api.py:41' }, o);
+  const setL = async (page, l) => { await page.evaluate((x) => window.__mock.live(x), l); await wait(page, 120); };
+  const lcmds = async (page) => (await sent(page)).filter((c) => c.cmd === 'live');
+  const inertL = (page) => page.evaluate(() => { window.HubNative.send = (j) => { window.__sent.push(JSON.parse(j)); }; });
+  /* Settings open on a state; commands recorded only unless live: true (then the mock answers) */
+  const liveSettings = async (vp, l, opts) => {
+    opts = opts || {};
+    const page = await open(browser, vp, opts.hash || '', opts);
+    if (!opts.answer) await inertL(page);
+    if (l !== undefined) await setL(page, l);
+    await page.evaluate(() => window.hub.openSettings()); await wait(page, 250);
+    return page;
+  };
+  const snap = (page) => page.evaluate(() => {
+    const g = (id) => document.getElementById(id);
+    const shown = (e) => !!e && !e.hidden && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0;
+    const t = (id) => (g(id) ? g(id).textContent : null);
+    const b = (id) => ({ shown: shown(g(id)), off: g(id) ? g(id).disabled : null, text: t(id) });
+    const sw = g('live-follow'), run = g('live-run');
+    return { sec: !!g('liveSection'), head: g('liveSection') ? g('liveSection').querySelector('.set-h').textContent : null, run: t('live-run'), by: t('live-by'), byShown: shown(g('live-by')),
+      repo: t('live-repo'), last: t('live-last'), note: t('live-note-t'), why: t('live-note-why'), noteShown: shown(g('live-note')), whyShown: shown(g('live-note-why')),
+      work: !!run && shown(run.querySelector('.lv-work')), check: b('live-btn-check'), previous: b('live-btn-previous'), factory: b('live-btn-factory'), sw: sw ? sw.checked : null };
+  });
+  const sureNow = (page) => page.evaluate(() => { const s = document.getElementById('houseSure'), p = document.getElementById('sureP'); return s.hidden ? null : { t: document.getElementById('sureT').textContent, p: p.hidden ? null : p.textContent, yes: document.getElementById('sureYes').textContent, no: document.getElementById('sureNo').textContent }; });
+  const headings = (page) => page.evaluate(() => Array.from(document.querySelectorAll('#sheetBody .set-h')).map((h) => h.textContent));
+  const toLive = (page) => page.evaluate(() => { const s = document.getElementById('liveSection'); if (s) s.scrollIntoView(); });
+  const N14 = (n) => 'v14 live: ' + n;
+
+  /* ---- the section is there only when state.live is an object */
+  {
+    const page = await liveSettings(L1280, undefined);
+    await check(N14('no live in state (the default mock): no section, and the Settings headings are the ones there always were'), async () => {
+      const h = await headings(page), s = await snap(page);
+      return !s.sec && eq(h.slice(0, 2), ['Design', 'Assistants']) && h.indexOf('Live updates') < 0 ? true : JSON.stringify([h, s.sec]);
+    });
+    await check(N14('null, absent and malformed values show no section (a string, a number, true, a list, an empty object, an object with neither enabled nor a state)'), async () => {
+      const out = [];
+      for (const v of [null, 'yes', 5, true, [], {}, { repo: 'a/b', sha: SHA }, [LV()], { enabled: 'yes', state: 'maybe' }]) {
+        await setL(page, v);
+        const s = await snap(page);
+        if (s.sec) out.push('shown for ' + JSON.stringify(v));
+      }
+      const st = await mockState(page); delete st.live; await receive(page, st); await wait(page, 100);
+      if ((await snap(page)).sec) out.push('shown when absent');
+      return out.length === 0 && page.__problems.length === 0 ? true : out.join('; ') + page.__problems.join('|');
+    });
+    await check(N14('it appears, titled Live updates, right after Design and before Assistants, when state.live arrives while Settings is open; it goes when state.live goes'), async () => {
+      await setL(page, LV());
+      const r = await page.evaluate(() => { const s = document.getElementById('liveSection'); return s ? { prev: s.previousElementSibling.id, next: s.nextElementSibling.textContent, head: s.querySelector('.set-h').textContent } : null; });
+      const h = await headings(page);
+      await setL(page, null);
+      const gone = !(await snap(page)).sec;
+      await setL(page, LV());
+      return r && r.prev === 'designBox' && r.next === 'Assistants' && r.head === 'Live updates' && eq(h.slice(0, 3), ['Design', 'Live updates', 'Assistants']) && gone && (await snap(page)).sec ? true : JSON.stringify([r, h, gone]);
+    });
+    await check(N14('a state with only an enabled flag (or only a state) is enough; everything else is filled in as nothing'), async () => {
+      await setL(page, { enabled: false });
+      const a = await snap(page);
+      await setL(page, { state: 'live' });
+      const b = await snap(page);
+      return a.sec && a.run === 'Running the version installed on this tablet.' && a.repo === 'Not following the repository' && a.last === 'Not checked yet' && b.sec && b.run === 'Running' && b.repo === 'Not following the repository' && !b.byShown ? true : JSON.stringify([a, b]);
+    });
+    await check(N14('no console errors in the presence checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- what is running, the repository, the last check */
+  {
+    const page = await liveSettings(L1280, LV());
+    await check(N14('running a live commit: "Running <sha7>: <message>" with "by <author>, <time>" under it, no working mark'), async () => {
+      const s = await snap(page);
+      return s.run === 'Running 3f9c2ab: Bigger clock on the kitchen screen' && s.by === 'by Sam Rivera, 5 minutes ago' && s.byShown && !s.work ? true : JSON.stringify(s);
+    });
+    await check(N14('trying a commit: "Trying <sha7>: <message>" with a working mark, and no by line'), async () => {
+      await setL(page, LV({ state: 'trying' }));
+      const s = await snap(page), mk = await page.evaluate(() => { const i = document.querySelector('#live-run .lv-work'); return [i.getAttribute('role'), i.getAttribute('aria-label'), getComputedStyle(i).animationName]; });
+      return s.run === 'Trying 3f9c2ab: Bigger clock on the kitchen screen' && s.work && !s.byShown && eq(mk, ['img', 'Working', 'hsw']) ? true : JSON.stringify([s, mk]);
+    });
+    await check(N14('the factory version: "Running the version installed on this tablet." and nothing about a commit, even when the state carries a sha'), async () => {
+      await setL(page, LV({ state: 'factory' }));
+      const s = await snap(page);
+      return s.run === 'Running the version installed on this tablet.' && !s.byShown && !s.work ? true : JSON.stringify(s);
+    });
+    await check(N14('the repository line: "Following <repo> (<branch>)", or "Not following the repository" when it is off'), async () => {
+      const a = (await snap(page)).repo;
+      await setL(page, LV({ enabled: false }));
+      const b = (await snap(page)).repo;
+      await setL(page, LV({ branch: '' }));
+      const c = (await snap(page)).repo;
+      await setL(page, LV({ repo: '' }));
+      const d = (await snap(page)).repo;
+      return a === 'Following blake/muse-hub (main)' && b === 'Not following the repository' && c === 'Following blake/muse-hub' && d === 'Following the repository (main)' ? true : JSON.stringify([a, b, c, d]);
+    });
+    await check(N14('the last check: "Checked <time>", or "Not checked yet" when checked_ms is 0'), async () => {
+      await setL(page, LV());
+      const a = (await snap(page)).last;
+      await setL(page, LV({ checked_ms: 0 }));
+      const b = (await snap(page)).last;
+      return a === 'Checked 2 minutes ago' && b === 'Not checked yet' ? true : JSON.stringify([a, b]);
+    });
+    await check(N14('relative times: just now, 1 minute, minutes, 1 hour, hours, days (and an author or time that is missing is left out of the by line)'), async () => {
+      const out = [];
+      for (const [ms, want] of [[5000, 'just now'], [60000, '1 minute ago'], [59 * MINUTE, '59 minutes ago'], [HOURMS, '1 hour ago'], [3 * HOURMS, '3 hours ago'], [24 * HOURMS, '1 day ago'], [50 * HOURMS, '2 days ago'], [-10 * MINUTE, 'just now']]) {
+        await setL(page, LV({ at_ms: NOWMS - ms, checked_ms: NOWMS - ms }));
+        const s = await snap(page);
+        if (s.by !== 'by Sam Rivera, ' + want || s.last !== 'Checked ' + want) out.push(want + ' -> ' + s.by + ' / ' + s.last);
+      }
+      await setL(page, LV({ author: '' })); const a = (await snap(page)).by;
+      await setL(page, LV({ at_ms: 0 })); const b = (await snap(page)).by;
+      await setL(page, LV({ at_ms: 0, author: '' })); const c = await snap(page);
+      if (a !== '5 minutes ago' || b !== 'by Sam Rivera' || c.byShown) out.push([a, b, c.byShown].join('|'));
+      return out.length ? out.join('; ') : true;
+    });
+    await check(N14('the times move on the minute tick with no state pushed (the clock jumps, and a real minute passes)'), async () => {
+      const pg = await liveSettings(L1280, LV());
+      const before = await snap(pg);
+      const n = (await sent(pg)).length;
+      await setNow(pg, NOWMS + 5 * MINUTE); await wait(pg, 100);
+      const a = await snap(pg);
+      await setNow(pg, null); await wait(pg, 100);
+      await pg.clock.fastForward(125000); await wait(pg, 1300);
+      const b = await snap(pg);
+      const sentNow = (await sent(pg)).length;
+      await pg.context().close();
+      return before.by === 'by Sam Rivera, 5 minutes ago' && a.by === 'by Sam Rivera, 10 minutes ago' && a.last === 'Checked 7 minutes ago' && b.by === 'by Sam Rivera, 7 minutes ago' && b.last === 'Checked 4 minutes ago' && sentNow === n ? true : JSON.stringify([before.by, a.by, a.last, b.by, b.last]);
+    });
+    await check(N14('the texts are written only when they differ (a state pushed again leaves the nodes alone)'), async () => {
+      await setL(page, LV());
+      const r = await page.evaluate(async () => {
+        const ids = ['live-run', 'live-by', 'live-repo', 'live-last', 'live-note-t'], seen = [];
+        const mo = new MutationObserver((l) => { l.forEach((m) => seen.push(m.type + ':' + (m.target.id || m.target.parentNode.id || m.target.className) + ':' + (m.target.textContent || '').slice(0, 60))); });
+        ids.forEach((i) => mo.observe(document.getElementById(i), { childList: true, characterData: true, subtree: true, attributes: true }));
+        window.__mock.push(); await new Promise((r) => setTimeout(r, 300));
+        window.__mock.push(); await new Promise((r) => setTimeout(r, 300));
+        mo.disconnect();
+        return seen;
+      });
+      return r.length === 0 ? true : 'mutations ' + JSON.stringify(r);
+    });
+    await check(N14('values are cut to their limits (repo 100, branch 60, message 120, author 60, why 300, sha 40) and bad types are nothing'), async () => {
+      await setL(page, LV({ repo: 'r'.repeat(150), branch: 'b'.repeat(80), message: 'm'.repeat(200), author: 'a'.repeat(90), last_bad: BAD({ sha: SHA_BAD + 'ab', message: 'x'.repeat(200), author: 'y'.repeat(90), why: 'w'.repeat(400) }) }));
+      const s = await snap(page);
+      const okLen = s.repo === 'Following ' + 'r'.repeat(100) + ' (' + 'b'.repeat(60) + ')' && s.run === 'Running 3f9c2ab: ' + 'm'.repeat(120) && s.by.indexOf('by ' + 'a'.repeat(60) + ',') === 0 && s.by.indexOf('a'.repeat(61)) < 0 && s.why === 'w'.repeat(300)
+        && s.note === 'Undone: 9d41e07 "' + 'x'.repeat(120) + '" by ' + 'y'.repeat(60);
+      await setL(page, LV({ sha: SHA + 'ff', message: 7, author: ['x'], at_ms: '12345', checked_ms: 'now', previous: 'yes', enabled: 'true', problem: 7 }));
+      const t = await snap(page);
+      await setL(page, LV({ sha: 'not-a-sha!', message: 'Msg' }));
+      const u = await snap(page);
+      await setL(page, LV({ state: 'bogus', problem: 'weird' }));
+      const w = await snap(page);
+      return okLen && t.run === 'Running 3f9c2ab' && !t.byShown && t.last === 'Not checked yet' && !t.previous.shown && t.repo === 'Not following the repository' && u.run === 'Running: Msg' && w.run === 'Running the version installed on this tablet.' && /^Checked \d+ minutes ago$/.test(w.last) ? true : JSON.stringify([s.repo.length, s.run.length, t, u.run, w]);
+    });
+    await check(N14('the message is its first line'), async () => {
+      await setL(page, LV({ message: 'First line\nsecond line\nthird' }));
+      const s = await snap(page);
+      return s.run === 'Running 3f9c2ab: First line' ? true : s.run;
+    });
+    await check(N14('no console errors in the text checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- problems in words */
+  {
+    const page = await liveSettings(L1280, LV());
+    const WORDS = {
+      no_token: 'No repository token on this tablet. Run tools/load-tokens.sh from the computer.',
+      offline: 'Could not reach GitHub. It will try again.',
+      refused: 'GitHub refused the token. Check that it can read this repository.',
+      bad_bundle: 'The newest commit could not be used. See below.'
+    };
+    for (const p of Object.keys(WORDS)) {
+      await check(N14('problem ' + p + ': the check line says it in words, in place of "Checked ..."'), async () => {
+        await setL(page, LV({ problem: p }));
+        const a = (await snap(page)).last;
+        await setL(page, LV({ problem: p, checked_ms: 0 }));
+        const b = (await snap(page)).last;
+        return a === WORDS[p] && b === WORDS[p] ? true : JSON.stringify([a, b]);
+      });
+    }
+    await check(N14('Check now is off only for no_token; an empty or unknown problem is no problem'), async () => {
+      const out = [];
+      for (const [p, off] of [['', false], ['no_token', true], ['offline', false], ['refused', false], ['bad_bundle', false], ['weird', false]]) {
+        await setL(page, LV({ problem: p }));
+        const s = await snap(page);
+        if (s.check.off !== off) out.push(p + ' ' + s.check.off);
+      }
+      return out.length ? out.join(', ') : true;
+    });
+    await check(N14('no console errors in the problem checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- the undone commit */
+  {
+    const page = await liveSettings(L1280, LV());
+    await check(N14('no last_bad: no note'), async () => (await snap(page)).noteShown === false ? true : 'shown');
+    await check(N14('last_bad: a bordered note, "Undone: <sha7> "<message>" by <author>", with the why under it'), async () => {
+      await setL(page, LV({ last_bad: BAD() }));
+      const s = await snap(page), css = await page.evaluate(() => { const n = document.getElementById('live-note'), c = getComputedStyle(n); return { bw: c.borderTopWidth, bs: c.borderTopStyle, below: document.getElementById('live-note-why').getBoundingClientRect().top >= document.getElementById('live-note-t').getBoundingClientRect().bottom - 1 }; });
+      return s.noteShown && s.note === 'Undone: 9d41e07 "Add a faster weather refresh" by Jo Park' && s.why === 'ImportError: cannot import name fetch_now\nhubcore/api.py:41' && css.bw === '1px' && css.bs === 'solid' && css.below ? true : JSON.stringify([s, css]);
+    });
+    await check(N14('the why is text: markup is shown as it is and line breaks are kept (two lines tall, monospace, wrapping)'), async () => {
+      await setL(page, LV({ last_bad: BAD({ why: '<b>boom</b> <img src=x onerror="window.__x=1">\nsecond line' }) }));
+      const r = await page.evaluate(() => { const w = document.getElementById('live-note-why'), c = getComputedStyle(w), lh = parseFloat(c.lineHeight); return { t: w.textContent, kids: w.children.length, ws: c.whiteSpace, ff: c.fontFamily, h: w.getBoundingClientRect().height, lh, x: window.__x === 1, bolds: document.querySelectorAll('#liveSection b, #liveSection img').length }; });
+      return r.t === '<b>boom</b> <img src=x onerror="window.__x=1">\nsecond line' && r.kids === 0 && r.ws === 'pre-wrap' && /mono/i.test(r.ff) && r.h >= r.lh * 2 - 2 && !r.x && r.bolds === 0 ? true : JSON.stringify(r);
+    });
+    await check(N14('the note also reads as text for a message and author with markup; a last_bad with no why shows only its line; an empty or malformed one shows nothing'), async () => {
+      await setL(page, LV({ last_bad: BAD({ message: '<i>x</i>', author: '<u>y</u>', why: '' }) }));
+      const a = await snap(page);
+      const els = await page.evaluate(() => document.querySelectorAll('#liveSection i:not(.lv-work), #liveSection u').length);
+      await setL(page, LV({ last_bad: { sha: '', message: '', author: '', why: '  ' } }));
+      const b = await snap(page);
+      const out = [];
+      for (const v of ['bad', 5, [], true]) { await setL(page, LV({ last_bad: v })); if ((await snap(page)).noteShown) out.push('shown for ' + JSON.stringify(v)); }
+      return a.noteShown && a.note === 'Undone: 9d41e07 "<i>x</i>" by <u>y</u>' && !a.whyShown && els === 0 && !b.noteShown && out.length === 0 ? true : JSON.stringify([a, els, b, out]);
+    });
+    await check(N14('the note goes when the next state has no last_bad'), async () => {
+      await setL(page, LV({ last_bad: BAD() })); const a = (await snap(page)).noteShown;
+      await setL(page, LV()); const b = (await snap(page)).noteShown;
+      return a && !b ? true : JSON.stringify([a, b]);
+    });
+    await check(N14('no console errors in the note checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- buttons: shown and hidden per state, and what they send */
+  {
+    const page = await liveSettings(L1280, LV());
+    await check(N14('buttons per state: live with an earlier version shows all three; without one, no Previous version; the factory version has no Factory version button'), async () => {
+      const out = [], want = (name, s, c, p, f) => { if (!(s.check.shown === c && s.previous.shown === p && s.factory.shown === f)) out.push(name + ' ' + JSON.stringify([s.check.shown, s.previous.shown, s.factory.shown])); };
+      want('live+prev', await snap(page), true, true, true);
+      await setL(page, LV({ previous: false })); want('live', await snap(page), true, false, true);
+      await setL(page, LV({ state: 'trying' })); want('trying', await snap(page), true, true, true);
+      await setL(page, LV({ state: 'factory', previous: false })); want('factory', await snap(page), true, false, false);
+      await setL(page, LV({ state: 'factory', previous: true })); want('factory+prev', await snap(page), true, true, false);
+      const t = await snap(page);
+      if (t.check.text !== 'Check now' || t.previous.text !== 'Previous version' || t.factory.text !== 'Factory version') out.push(JSON.stringify([t.check.text, t.previous.text, t.factory.text]));
+      return out.length ? out.join('; ') : true;
+    });
+    await check(N14('Check now sends {cmd: live, action: check} and nothing else'), async () => {
+      await setL(page, LV());
+      await page.click('#live-btn-check'); await wait(page, 100);
+      const c = await lcmds(page);
+      return eq(c, [{ cmd: 'live', action: 'check' }]) ? true : JSON.stringify(c);
+    });
+    await check(N14('Check now is debounced: a second tap within 3 seconds sends nothing (the button rests, dimmed), and it works again after'), async () => {
+      const n0 = (await lcmds(page)).length;
+      await page.evaluate(() => document.getElementById('live-btn-check').click());
+      await page.evaluate(() => document.getElementById('live-btn-check').click());
+      const resting = (await snap(page)).check.off, n1 = (await lcmds(page)).length;
+      await wait(page, 3300);
+      const free = (await snap(page)).check.off;
+      await page.click('#live-btn-check'); await wait(page, 100);
+      const n2 = (await lcmds(page)).length;
+      return resting === true && n1 === n0 && free === false && n2 === n0 + 1 ? true : JSON.stringify([resting, n0, n1, free, n2]);
+    });
+    await check(N14('Check now does nothing without a token (the button is off, and a programmatic tap sends nothing)'), async () => {
+      await wait(page, 3300);
+      await setL(page, LV({ problem: 'no_token' }));
+      const n0 = (await lcmds(page)).length;
+      await page.evaluate(() => document.getElementById('live-btn-check').click());
+      const s = await snap(page);
+      return s.check.off === true && (await lcmds(page)).length === n0 ? true : JSON.stringify(s.check);
+    });
+    await check(N14('the section never rebuilds its buttons on a state push (the same nodes stay, so a tap is not lost)'), async () => {
+      await setL(page, LV());
+      const same = await page.evaluate(async () => { const a = ['live-btn-check', 'live-btn-previous', 'live-btn-factory', 'live-follow'].map((i) => document.getElementById(i)); window.__mock.push(); await new Promise((r) => setTimeout(r, 200)); return a.every((e) => document.getElementById(e.id) === e); });
+      return same ? true : 'rebuilt';
+    });
+    await check(N14('no console errors in the button checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- the confirmation sheets */
+  {
+    const page = await liveSettings(L1280, LV());
+    for (const [id, action, title] of [['live-btn-previous', 'previous', 'Go back to the previous version?'], ['live-btn-factory', 'factory', 'Go back to the version installed on this tablet?']]) {
+      await check(N14(action + ': the button opens an in-page sheet (no browser dialog) with the question, the line about the restart, Go back and Cancel; nothing is sent yet'), async () => {
+        let dialogs = 0; page.once('dialog', async (d) => { dialogs++; await d.dismiss(); });
+        const n0 = (await lcmds(page)).length;
+        await page.click('#' + id); await wait(page, 150);
+        const s = await sureNow(page), n = (await lcmds(page)).length - n0;
+        const role = await page.evaluate(() => [document.querySelector('#houseSure .sure').getAttribute('role'), document.querySelector('#houseSure .sure').getAttribute('aria-modal'), getComputedStyle(document.getElementById('houseSure')).position]);
+        return s && s.t === title && s.p === 'The hub restarts. A newer commit will be followed again.' && s.yes === 'Go back' && s.no === 'Cancel' && n === 0 && dialogs === 0 && eq(role, ['alertdialog', 'true', 'fixed']) ? true : JSON.stringify([s, n, dialogs, role]);
+      });
+      await check(N14(action + ': Cancel sends nothing and closes the sheet; so does a tap outside it'), async () => {
+        const n0 = (await lcmds(page)).length;
+        await page.click('#sureNo'); await wait(page, 80);
+        const a = await sureNow(page);
+        await page.click('#' + id); await wait(page, 120);
+        await page.mouse.click(10, 10); await wait(page, 80);
+        const b = await sureNow(page);
+        return a === null && b === null && (await lcmds(page)).length === n0 ? true : JSON.stringify([a, b]);
+      });
+      await check(N14(action + ': Go back sends {cmd: live, action: ' + action + '} once and closes the sheet (a second tap sends nothing more)'), async () => {
+        const n0 = (await lcmds(page)).length;
+        await page.click('#' + id); await wait(page, 120);
+        await page.click('#sureYes'); await wait(page, 80);
+        await page.evaluate(() => document.getElementById('sureYes').click());
+        const c = (await lcmds(page)).slice(n0), s = await sureNow(page);
+        await wait(page, 3300);
+        return eq(c, [{ cmd: 'live', action }]) && s === null ? true : JSON.stringify([c, s]);
+      });
+    }
+    await check(N14('the sheet closes by itself when what it asks about goes away (no earlier version any more, the factory version already running, no live state, Settings closed)'), async () => {
+      const out = [];
+      await page.click('#live-btn-previous'); await wait(page, 100);
+      await setL(page, LV({ previous: false })); if (await sureNow(page)) out.push('previous');
+      await setL(page, LV());
+      await page.click('#live-btn-factory'); await wait(page, 100);
+      await setL(page, LV({ state: 'factory' })); if (await sureNow(page)) out.push('factory');
+      await setL(page, LV());
+      await page.click('#live-btn-previous'); await wait(page, 100);
+      await setL(page, null); if (await sureNow(page)) out.push('null');
+      await setL(page, LV());
+      await page.click('#live-btn-previous'); await wait(page, 100);
+      await page.evaluate(() => document.getElementById('sureNo').click());
+      return out.length ? out.join(', ') : true;
+    });
+    await check(N14('the House sheet is still the House sheet: no note line, its own question and verb'), async () => {
+      await page.click('#cancelBtn'); await wait(page, 100);
+      await page.evaluate(() => window.__mock.house({ devices: [{ agent: 'bob', id: 'door', name: 'Front door', room: '', kind: 'lock', state: 'locked', value: '', level: null, can: ['lock', 'unlock'], updated_ms: 0, pending: null, failed: false }], scenes: [], agents: ['bob'] })); await wait(page, 150);
+      await page.evaluate(() => window.hub.goPage('house')); await wait(page, 450);
+      await page.click('#pgHouse .hs-tile[data-agent="bob"][data-id="door"] .hs-b[data-act="unlock"]'); await wait(page, 150);
+      const s = await sureNow(page);
+      return s && s.t === 'Unlock Front door?' && s.p === null && s.yes === 'Unlock' ? true : JSON.stringify(s);
+    });
+    await check(N14('no console errors in the sheet checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- the switch */
+  {
+    const page = await liveSettings(L1280, LV());
+    await check(N14('the switch "Follow the repository" is a switch that shows enabled'), async () => {
+      const r = await page.evaluate(() => { const s = document.getElementById('live-follow'), l = s.closest('label'); return { role: s.getAttribute('role'), type: s.type, t: l.textContent, on: s.checked }; });
+      await setL(page, LV({ enabled: false }));
+      const off = (await snap(page)).sw;
+      await setL(page, LV());
+      return r.role === 'switch' && r.type === 'checkbox' && r.t === 'Follow the repository' && r.on && off === false && (await snap(page)).sw === true ? true : JSON.stringify([r, off]);
+    });
+    await check(N14('turning it off sends action disable at once; turning it on sends enable; each is one command'), async () => {
+      const n0 = (await lcmds(page)).length;
+      await page.click('#live-follow'); await wait(page, 80);
+      const a = (await lcmds(page)).slice(n0);
+      await setL(page, LV({ enabled: false }));
+      await page.click('#live-follow'); await wait(page, 80);
+      const b = (await lcmds(page)).slice(n0 + 1);
+      return eq(a, [{ cmd: 'live', action: 'disable' }]) && eq(b, [{ cmd: 'live', action: 'enable' }]) ? true : JSON.stringify([a, b]);
+    });
+    await check(N14('the switch follows state, not its own tap: a state that says the opposite puts it back; the repository line follows state too'), async () => {
+      await setL(page, LV({ enabled: true }));
+      await page.click('#live-follow'); await wait(page, 60);
+      const tapped = (await snap(page)).sw;
+      await setL(page, LV({ enabled: true }));
+      const back = await snap(page);
+      await setL(page, LV({ enabled: false }));
+      const off = await snap(page);
+      return tapped === false && back.sw === true && back.repo === 'Following blake/muse-hub (main)' && off.sw === false && off.repo === 'Not following the repository' ? true : JSON.stringify([tapped, back.sw, off.sw, off.repo]);
+    });
+    await check(N14('no console errors in the switch checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- it acts at once and leaves the Settings draft alone */
+  {
+    const page = await liveSettings(L1280, LV(), { answer: true });
+    await check(N14('with an unsaved change in Settings, every control works, the draft is still there, and Save still saves it'), async () => {
+      await page.fill('#set-loc-name', 'Elsewhere, TX');
+      await page.click('#set-calsync-manual');
+      await page.click('#live-btn-check'); await wait(page, 150);
+      await page.click('#live-follow'); await wait(page, 300);
+      await page.click('#live-btn-previous'); await wait(page, 100);
+      await page.click('#sureYes'); await wait(page, 1200);
+      const mid = await page.evaluate(() => ({ name: document.getElementById('set-loc-name').value, sync: document.getElementById('set-calsync-manual').getAttribute('aria-pressed'), open: !document.getElementById('settings').hidden }));
+      const s = await snap(page);
+      const cmds = (await lcmds(page)).map((c) => c.action);
+      await page.click('#saveBtn'); await wait(page, 200);
+      const save = (await sent(page)).filter((c) => c.cmd === 'save_settings');
+      const closed = await page.evaluate(() => document.getElementById('settings').hidden);
+      return eq(cmds, ['check', 'disable', 'previous']) && mid.name === 'Elsewhere, TX' && mid.sync === 'true' && mid.open && s.run === 'Running a1b2c3d: Bigger weather icons' && !s.previous.shown && s.repo === 'Not following the repository'
+        && save.length === 1 && save[0].settings.location.name === 'Elsewhere, TX' && save[0].settings.calendar_sync === 'manual' && closed && !JSON.stringify(save[0]).match(/live/) ? true : JSON.stringify([cmds, mid, s, save.length, closed]);
+    });
+    await check(N14('a state push that changes the live part does not move the typed text or the scroll position of Settings'), async () => {
+      await page.evaluate(() => window.hub.openSettings()); await wait(page, 200);
+      await page.fill('#set-tz', 'Europe/Paris');
+      await page.evaluate(() => { document.getElementById('sheetBody').scrollTop = 300; });
+      const y0 = await page.evaluate(() => document.getElementById('sheetBody').scrollTop);
+      await setL(page, LV({ last_bad: BAD(), problem: 'offline' }));
+      const r = await page.evaluate(() => ({ tz: document.getElementById('set-tz').value, y: document.getElementById('sheetBody').scrollTop }));
+      await page.click('#cancelBtn');
+      return r.tz === 'Europe/Paris' && Math.abs(r.y - y0) <= 2 ? true : JSON.stringify([r, y0]);
+    });
+    await check(N14('no console errors in the draft checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- layout and touch targets at both sizes, and the pictures */
+  for (const [vk, vp] of [['1280x800', L1280], ['800x1280', P800]]) {
+    const LONG = LV({ repo: 'o'.repeat(100), branch: 'b'.repeat(60), message: 'A very long first line of a commit message that just keeps going and going ' + 'x'.repeat(60), author: 'An Author With A Rather Long Name '.repeat(2).slice(0, 60),
+      last_bad: BAD({ message: 'm'.repeat(120), author: 'Someone With A Long Name '.repeat(3).slice(0, 60), why: 'FileNotFoundError: [Errno 2] No such file or directory: ' + 'p'.repeat(150) + '\nhubcore/' + 'q'.repeat(60) + '.py:41' }) });
+    const page = await liveSettings(vp, LONG);
+    const fit = () => page.evaluate(() => {
+      const body = document.getElementById('sheetBody'), sec = document.getElementById('liveSection'), br = body.getBoundingClientRect(), out = [];
+      if (body.scrollWidth > body.clientWidth + 1) out.push('sheet body scrolls sideways ' + body.scrollWidth + '/' + body.clientWidth);
+      const all = [sec].concat(Array.from(sec.querySelectorAll('*')));
+      for (const e of all) {
+        const r = e.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
+        if (r.right > br.right + 0.5 || r.left < br.left - 0.5) out.push((e.id || e.className || e.tagName) + ' leaves the sheet ' + Math.round(r.left) + '-' + Math.round(r.right) + ' vs ' + Math.round(br.left) + '-' + Math.round(br.right));
+        if (e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0 && getComputedStyle(e).display !== 'inline') out.push((e.id || e.className || e.tagName) + ' spills ' + e.scrollWidth + '/' + e.clientWidth);
+      }
+      return out;
+    });
+    await check(N14(vk + ': long repo, branch, message, author and why wrap inside the sheet (nothing overflows sideways)'), async () => {
+      await toLive(page);
+      const o = await fit();
+      return o.length === 0 ? true : o.join('; ');
+    });
+    await check(N14(vk + ': the same with the note and a problem on (a long problem sentence)'), async () => {
+      await setL(page, Object.assign({}, LONG, { problem: 'no_token' })); await toLive(page);
+      const o = await fit();
+      await setL(page, LONG);
+      return o.length === 0 ? true : o.join('; ');
+    });
+    await check(N14(vk + ': touch targets are 56px or more: the three buttons (their whole box) and the switch row and control'), async () => {
+      await toLive(page);
+      const r = await page.evaluate(() => {
+        const box = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return [id, Math.round(r.width), Math.round(r.height)]; };
+        const row = document.getElementById('live-follow').closest('label').getBoundingClientRect(), sw = document.getElementById('live-follow').getBoundingClientRect();
+        return ['live-btn-check', 'live-btn-previous', 'live-btn-factory'].map(box).concat([['row', Math.round(row.width), Math.round(row.height)], ['switch', Math.round(sw.width), Math.round(sw.height)]]);
+      });
+      const bad = r.filter((x) => x[1] < 56 || x[2] < 56);
+      return bad.length === 0 ? true : JSON.stringify(bad);
+    });
+    await check(N14(vk + ': the three buttons sit in the sheet and wrap rather than shrink (every one fully visible, none under another)'), async () => {
+      const r = await page.evaluate(() => { const b = ['live-btn-check', 'live-btn-previous', 'live-btn-factory'].map((i) => document.getElementById(i).getBoundingClientRect()), body = document.getElementById('sheetBody').getBoundingClientRect(); const o = []; for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (Math.min(b[i].right, b[j].right) - Math.max(b[i].left, b[j].left) > 1 && Math.min(b[i].bottom, b[j].bottom) - Math.max(b[i].top, b[j].top) > 1) o.push('overlap ' + i + j); b.forEach((x, i) => { if (x.right > body.right || x.left < body.left) o.push('outside ' + i); }); return o; });
+      return r.length === 0 ? true : r.join(', ');
+    });
+    await check(N14(vk + ': screenshots: with an undone commit, trying, the factory version with no token, and the confirmation sheet (/tmp/live-shots)'), async () => {
+      const f = (n) => path.join(SHOTS14, n + '-' + vk + '.png');
+      await setL(page, LV({ last_bad: BAD() })); await toLive(page); await wait(page, 100);
+      await page.screenshot({ path: f('live-badnote') });
+      await setL(page, LV({ state: 'trying', last_bad: null })); await toLive(page); await wait(page, 100);
+      await page.screenshot({ path: f('trying') });
+      await setL(page, LV({ state: 'factory', sha: '', message: '', author: '', at_ms: 0, previous: false, checked_ms: 0, problem: 'no_token' })); await toLive(page); await wait(page, 100);
+      await page.screenshot({ path: f('factory-notoken') });
+      await setL(page, LV({ last_bad: BAD() })); await toLive(page);
+      await page.click('#live-btn-previous'); await wait(page, 200);
+      await page.screenshot({ path: f('confirm') });
+      await page.click('#sureNo');
+      return ['live-badnote', 'trying', 'factory-notoken', 'confirm'].every((n) => fs.existsSync(f(n)) && fs.statSync(f(n)).size > 2000) ? true : 'missing';
+    });
+    await check(N14(vk + ': readable in the light, dark and night themes (the note and the why keep contrast 4.5 or more on their background)'), async () => {
+      const out = [];
+      await setL(page, LV({ last_bad: BAD() }));
+      for (const t of ['light', 'dark']) {
+        const s = await mockState(page); s.settings.theme = t; await receive(page, s); await wait(page, 150);
+        const c = await page.evaluate(() => {
+          const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, L = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]), n = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+          const bg = n(getComputedStyle(document.getElementById('live-note')).backgroundColor), r = {};
+          for (const id of ['live-note-t', 'live-note-why', 'live-run', 'live-repo', 'live-by']) { const a = L(n(getComputedStyle(document.getElementById(id)).color)), b = L(bg); r[id] = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); }
+          return r;
+        });
+        for (const k of Object.keys(c)) if (c[k] < 4.5 && k !== 'live-by') out.push(t + ' ' + k + ' ' + c[k].toFixed(2));
+      }
+      return out.length ? out.join('; ') : true;
+    });
+    await check(N14(vk + ': no console errors in the layout checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+
+  /* ---- the mock: #live and #live-factory, and how it answers */
+  for (const [vk, vp] of [['1280x800', L1280], ['800x1280', P800]]) {
+    const page = await open(browser, vp, 'live'); await wait(page, 400);
+    await check(N14('mock #live (' + vk + '): Settings opens on a live commit with an earlier version and an undone commit'), async () => {
+      const s = await snap(page);
+      return s.sec && s.run === 'Running 3f9c2ab: Bigger clock on the kitchen screen' && s.by === 'by Sam Rivera, 5 minutes ago' && s.repo === 'Following blake/muse-hub (main)' && s.last === 'Checked 2 minutes ago'
+        && s.previous.shown && s.factory.shown && s.noteShown && s.note === 'Undone: 9d41e07 "Add a faster weather refresh" by Jo Park' && s.why === 'AttributeError: module hubcore.weather has no attribute fetch_now\nhubcore/api.py:41' && s.sw === true ? true : JSON.stringify(s);
+    });
+    await check(N14('mock #live (' + vk + '): Check now stamps the check time; the switch flips enabled; Previous version goes back after 600 ms; then Factory version'), async () => {
+      await page.click('#live-btn-check'); await wait(page, 150);
+      const a = (await snap(page)).last;
+      await page.click('#live-follow'); await wait(page, 200);
+      const b = await snap(page), st = await mockState(page);
+      await page.click('#live-follow'); await wait(page, 200);
+      await page.click('#live-btn-previous'); await wait(page, 100); await page.click('#sureYes'); await wait(page, 300);
+      const mid = (await snap(page)).run;
+      await wait(page, 700);
+      const c = await snap(page);
+      await page.click('#live-btn-factory'); await wait(page, 100); await page.click('#sureYes'); await wait(page, 900);
+      const d = await snap(page);
+      return a === 'Checked just now' && b.sw === false && b.repo === 'Not following the repository' && st.live.enabled === false && mid === 'Running 3f9c2ab: Bigger clock on the kitchen screen'
+        && c.run === 'Running a1b2c3d: Bigger weather icons' && c.by === 'by Jo Park, 1 day ago' && !c.previous.shown && d.run === 'Running the version installed on this tablet.' && !d.factory.shown && !d.byShown ? true : JSON.stringify([a, b.sw, mid, c.run, c.by, d.run]);
+    });
+    await check(N14('mock #live (' + vk + '): no console errors'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+    const p2 = await open(browser, vp, 'live-factory'); await wait(p2, 400);
+    await check(N14('mock #live-factory (' + vk + '): the factory version with no token: its words, Check now off, no Previous or Factory button, no note'), async () => {
+      const s = await snap(p2);
+      return s.sec && s.run === 'Running the version installed on this tablet.' && s.last === 'No repository token on this tablet. Run tools/load-tokens.sh from the computer.' && s.check.off === true && !s.previous.shown && !s.factory.shown && !s.noteShown && s.repo === 'Following blake/muse-hub (main)' ? true : JSON.stringify(s);
+    });
+    await check(N14('mock #live-factory (' + vk + '): no console errors'), () => (p2.__problems.length === 0 ? true : p2.__problems.join(' | ')));
+    await p2.context().close();
+  }
+
+  /* ---- the feed: an update item is a card like the others, with a glyph of its own */
+  {
+    const page = await open(browser, L1280, '');
+    await check(N14('feed: an item of kind update is drawn as a card on the Cards page with its own glyph (not the camera one), its title and text as text, and can be dismissed'), async () => {
+      const s = await mockState(page);
+      s.feed.unshift({ id: 'up1', agent: 'bob', kind: 'update', title: 'Hub updated', text: '<b>Bigger clock</b> (by Sam Rivera)', ts: NOWMS - 1000, expires: NOWMS + 24 * HOURMS },
+        { id: 'cam1', agent: 'bob', kind: 'camera', title: 'Looked', text: '', ts: NOWMS - 2000, expires: null });
+      await receive(page, s); await goRail(page, 2);
+      const r = await page.evaluate(() => { const c = document.querySelector('#feedList .card.kind-update'), k = document.querySelector('#feedList .card.kind-camera'); return c ? { t: c.querySelector('h3').textContent, p: c.querySelector('p').textContent, who: c.querySelector('.who').textContent, svg: c.querySelector('.meta svg').outerHTML, camSvg: k.querySelector('.meta svg').outerHTML, title: c.querySelector('.meta').getAttribute('title'), bold: c.querySelectorAll('b').length, x: !!c.querySelector('.x'), actions: c.querySelectorAll('.c-btns, .c-list').length, home: document.querySelector('#feedHome h3').textContent, homeSvg: !!document.querySelector('#feedHome .meta svg') } : null; });
+      const n = (await sent(page)).length;
+      await page.click('#feedList .card.kind-update .x');
+      const cmd = (await sent(page)).slice(n);
+      return r && r.t === 'Hub updated' && r.p === '<b>Bigger clock</b> (by Sam Rivera)' && r.who === 'Bob' && r.svg.length > 40 && r.svg !== r.camSvg && r.title === 'Update' && r.bold === 0 && r.x && r.actions === 0 && r.home === 'Hub updated' && r.homeSvg && eq(cmd, [{ cmd: 'dismiss', id: 'up1' }]) ? true : JSON.stringify([r, cmd]);
+    });
+    await check(N14('feed: an update item with only a text is drawn; an expired one is not'), async () => {
+      const s = await mockState(page);
+      s.feed = [{ id: 'up2', agent: 'ghost', kind: 'update', title: '', text: 'Hub updated: Faster weather (by Jo Park)', ts: NOWMS - 500, expires: NOWMS + 24 * HOURMS }, { id: 'up3', agent: 'bob', kind: 'update', title: 'Old', text: '', ts: NOWMS - 90000000, expires: NOWMS - 1 }];
+      await receive(page, s); await wait(page, 150);
+      const r = await page.evaluate(() => Array.from(document.querySelectorAll('#feedList .card.kind-update')).map((c) => [c.querySelector('h3') ? c.querySelector('h3').textContent : '', c.querySelector('p') ? c.querySelector('p').textContent : '']));
+      return eq(r, [['', 'Hub updated: Faster weather (by Jo Park)']]) ? true : JSON.stringify(r);
+    });
+    await check(N14('feed: no console errors with update items'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
     await page.context().close();
   }
   }

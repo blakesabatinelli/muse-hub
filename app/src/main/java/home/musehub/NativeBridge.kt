@@ -18,7 +18,17 @@ class NativeBridge(
     private val camera: HubCamera,
     private val speak: (String) -> Unit,
     private val onWakeState: () -> Unit,
+    private val restart: () -> Unit,
 ) {
+    /** Live updates: the screens changed. Load them from [root], "" meaning the ones inside the app. */
+    fun liveReloadUi(root: String) {
+        HubBus.uiRoot = root
+        HubBus.showUi?.invoke(root)
+    }
+
+    /** Live updates: the hub's logic changed. Only a fresh process runs new Python cleanly. */
+    fun liveRestart() = restart()
+
     fun emit(json: String) = HubBus.publish(json)
 
     fun micMode(mode: String) = mic.setMode(mode)

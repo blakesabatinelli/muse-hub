@@ -50,6 +50,10 @@ CHAT_CONFLICT_S = 60            # a side chat refused for this long gets replace
 MAX_NOTES = 20
 UNDO_S = 300
 HOUSE_FILE = "house.json"
+LIVE_ACTIONS = ("check", "previous", "factory", "enable", "disable")
+LIVE_FILE = "live_notes.json"   # the last update and the last undone commit this hub has told people about
+LIVE_FEED_MINUTES = 24 * 60
+LIVE_TELL_S = 3600              # an undone-commit message not delivered by then is dropped
 HOUSE_PENDING_S = 45            # a tap with no hub.house.update by then has no answer
 HOUSE_FAILED_S = 20             # and shows "No answer" this long
 HOUSE_STALE_S = 600             # the House page asks for a refresh of anything older than this
@@ -122,6 +126,12 @@ class AgentControl:
         self.camera: dict | None = None         # {agent, why, since_ms} while an agent is looking
         self._camera_clear_at: float | None = None   # monotonic time to take the pill down
         self._camera_busy = False
+        self._live: dict | None = self._read_live()       # state.live, as hubboot last said it
+        self._live_seen = False                 # the first tick looks at it even though it has not changed
+        notes = config.load_json(LIVE_FILE, self.files) or {}
+        self._live_announced = notes.get("announced") if isinstance(notes.get("announced"), str) else ""
+        self._live_told = notes.get("undone") if isinstance(notes.get("undone"), str) else ""
+        self._live_tell: dict | None = None     # {text, agents, until}: an undone commit not yet told to the agents
         kept = config.load_json(DESIGNS_FILE, self.files) or {}
         # Designs from before the frameworks (free-form grids and colors) are not kept.
         def framed(entry) -> bool:
@@ -1273,13 +1283,130 @@ class AgentControl:
             "music": self._music_for_agent(),
             "settings": self._settings_for_agent(agent_id),
             "design": self._design_for_agent(agent_id),
+            "code": self._code_status(),
             "you_may": {key: (value if isinstance(value, str) else bool(value))
                         for key, value in self._agent_spec(agent_id)["permissions"].items()},
         }
 
+    # -- Live updates: what hubboot (the kernel loader) says about the code running -------------
+    #
+    # Every use is tolerant of hubboot being absent (tests) or raising.
+
+    @staticmethod
+    def _read_live() -> dict | None:
+        try:
+            import hubboot
+            status = hubboot.status()
+        except Exception:
+            return None
+        return copy.deepcopy(status) if isinstance(status, dict) else None
+
+    @staticmethod
+    def _short(sha) -> str:
+        return sha[:7] if isinstance(sha, str) and sha else "factory"
+
+    def _code_status(self) -> dict:
+        live = self._live or {}
+        last = live.get("last_bad")
+        return {"running": self._short(live.get("sha")), "state": live.get("state") or "factory",
+                "last_bad": ({"sha": self._short(last.get("sha")), "message": last.get("message", ""),
+                              "author": last.get("author", ""), "why": last.get("why", "")}
+                             if isinstance(last, dict) else None)}
+
+    def _live_poll(self) -> None:
+        """On the tick: a change in what hubboot reports reaches the screen, and may be worth saying."""
+        status = self._read_live()
+        changed, first = status != self._live, not self._live_seen
+        if not changed and not first:
+            return
+        self._live_seen, self._live = True, status
+        self._live_notice(status)
+        if changed:
+            self._changed()
+
+    def _live_notes_save(self) -> None:
+        config.save_json(LIVE_FILE, {"announced": self._live_announced, "undone": self._live_told}, self.files)
+
+    def _live_notice(self, status: dict | None) -> None:
+        if not status:
+            return
+        sha = status.get("sha")
+        if status.get("state") == "live" and isinstance(sha, str) and sha and sha != self._live_announced:
+            self._live_announced = sha
+            self._live_notes_save()
+            message = str(status.get("message") or "a new version")
+            author = str(status.get("author") or "")
+            text = f"{message} (by {author})" if author else message
+            self._toast(f"Hub updated: {text}")
+            self._add_feed("hub", "update", "Hub updated", text, LIVE_FEED_MINUTES)
+        last = status.get("last_bad")
+        if isinstance(last, dict) and isinstance(last.get("sha"), str) and last["sha"] and last["sha"] != self._live_told:
+            self._live_told = last["sha"]
+            self._live_notes_save()
+            author = str(last.get("author") or "someone")
+            self._toast(f"An update by {author} did not start and was undone", "error")
+            why = str(last.get("why") or "No reason was recorded").rstrip(". ")
+            self._live_tell = {
+                "text": (f'Kitchen hub: the commit {last["sha"][:7]} "{last.get("message", "")}" by {author} '
+                         f"was undone on this hub. {why}. Fix it before pushing again."),
+                "agents": [spec["id"] for spec in self.settings["agents"]],
+                "until": self._clock() + LIVE_TELL_S}
+
+    def _live_tell_tick(self) -> None:
+        """Tell each agent about an undone commit: not during a conversation, and once it is connected."""
+        tell = self._live_tell
+        if tell is None:
+            return
+        if self._clock() > tell["until"]:
+            self._live_tell = None
+            return
+        if self.call:
+            return
+        for agent_id in list(tell["agents"]):
+            agent = self.agents.get(agent_id)
+            session = self._session(agent) if agent is not None else None
+            if session is not None:
+                tell["agents"].remove(agent_id)
+                self._spawn(self._send_chat(agent, session, tell["text"], or_main=True))
+            elif agent is None or not agent.paired:
+                tell["agents"].remove(agent_id)         # not paired: nobody to tell
+        if not tell["agents"]:
+            self._live_tell = None
+
+    def _live_ui(self, action) -> None:
+        """UI command ``live``: one of the five actions, passed on to hubboot."""
+        if action not in LIVE_ACTIONS:
+            return
+        try:
+            import hubboot
+            hubboot.request(action)
+        except Exception:
+            log.warning("live updates: %s was not accepted", action)
+            return
+        self._live_poll()
+        self._changed()
+
+    def update_now(self) -> dict:
+        """hub.update.now, from a worker thread."""
+        status = self._read_live()
+        if status is None:
+            raise Refused("Live updates are not available on this hub.")
+        if status.get("problem") == "no_token":
+            raise Refused("Live updates are not set up on this hub: it has no repository token.")
+        if status.get("enabled") is False:
+            raise Refused("Following the repository is switched off on this hub.")
+        try:
+            import hubboot
+            hubboot.request("check")
+        except Exception:
+            raise Refused("Live updates are not available on this hub.") from None
+        return {"checking": True, "running": self._short(status.get("sha"))}
+
     # -- Housekeeping -------------------------------------------------------------
 
     def _control_tick(self) -> None:
+        self._live_poll()
+        self._live_tell_tick()
         stamp = self._now_ms()
         expired = [agent_id for agent_id, view in self.views.items() if view["expires"] <= stamp]
         for agent_id in expired:
@@ -1331,6 +1458,6 @@ class AgentControl:
                     "slot", "title", "value", "detail", "updated", "refresh_minutes")}})
         return {"views": [self.views[agent_id] for agent_id in order if agent_id in self.views],
                 "tiles": tiles, "prompt": self.prompt, "design": self.design, "music": self.music,
-                "house": self._house_snapshot(), "camera": self.camera,
+                "house": self._house_snapshot(), "camera": self.camera, "live": self._live,
                 "design_history": [{key: entry.get(key) for key in ("id", "name", "by", "ts")}
                                    for entry in self.design_history]}

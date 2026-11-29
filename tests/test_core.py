@@ -373,7 +373,8 @@ def test_both_agents_hold_their_own_muse_sessions_side_by_side(tmp_path, native,
             "hub.conversation.request", "hub.design.reset", "hub.design.set", "hub.handoff",
             "hub.house.clear", "hub.house.set", "hub.house.update", "hub.music.control", "hub.music.play",
             "hub.music.volume", "hub.screen.show", "hub.settings.set", "hub.status",
-            "hub.tile.clear", "hub.tile.set", "hub.timer.cancel", "hub.timer.set", "hub.view.close", "hub.view.show"]
+            "hub.tile.clear", "hub.tile.set", "hub.timer.cancel", "hub.timer.set", "hub.update.now",
+            "hub.view.close", "hub.view.show"]
 
         # A view arrives over the real link the same way, and takes the screen.
         await vms["pepper"].send_message({

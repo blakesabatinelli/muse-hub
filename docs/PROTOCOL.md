@@ -751,3 +751,131 @@ family can see when it happened.
 Native: `cameraShot(facing) -> bytes` (blocking, called off the event loop;
 empty when it failed) and `cameraProblem() -> str` saying why the last shot
 failed (`"none"`, `"no_camera"`, `"no_permission"`, `"busy"`, `"failed"`).
+
+## Live updates
+
+The hub follows a git repository. A commit pushed to the followed branch
+reaches every hub within about a minute, with no computer and no install. Two
+parts of the project are live:
+
+- `app/src/main/assets/ui/` (the screens), and
+- `app/src/main/python/hubcore/` (the hub's logic).
+
+Everything else (Kotlin, the vendored `musegadget`, and `hubboot` below) is
+the kernel: it changes only with `./build.sh --install`. Live Python runs in
+the hub's own process and can do anything the hub can; who may push to the
+repository is the only gate. What the hub adds is that a bad commit cannot
+leave a tablet dead.
+
+### hubboot (kernel, Python, `app/src/main/python/hubboot/`)
+
+The app starts `hubboot`, not `hubcore`. Never imports `hubcore` at module
+import time, and must keep working whatever `hubcore` does.
+
+Called by Kotlin:
+
+- `start(files_dir, import_dir, timezone, native) -> str`: pick the code to
+  run, put it first on `sys.path`, import `hubcore.api` and call its `start`
+  with the same arguments; if that raises or returns a problem while a live
+  bundle is in use, mark the bundle bad, purge `hubcore*` from `sys.modules`,
+  and start the factory code instead. Returns `""` or the problem text of the
+  factory code. Then starts the updater thread.
+- `ui_root() -> str`: absolute directory of the live `ui`, or `""` for the
+  screens inside the app.
+- `ui_ready()`: the page loaded and asked for state. Part of the health check.
+- `stop()`.
+
+Called by `hubcore` (which must work when `hubboot` is absent, as in tests):
+
+- `status() -> dict` (the `state.live` shape below).
+- `request(action)` with `check`, `previous`, `factory`, `enable`, `disable`.
+- `KERNEL` (int, 1 now).
+
+Calls `native.liveReloadUi(root)` (screens changed, logic did not: the page
+reloads from `root`, `""` meaning the built-in screens) and
+`native.liveRestart()` (logic changed: the app restarts itself). Before a
+restart it asks `hubcore.api.busy()` if that exists and waits, up to 10
+minutes, while it returns true (a conversation is running).
+
+### On the tablet
+
+```
+files/live/repo_token        fine-grained token, read-only on the repository (0600)
+files/live/config.json       {"repo": "owner/name", "branch": "main"}
+files/live/state.json        {current, previous, trying, boots, bad: [...], enabled, etag,
+                              checked_ms, apk, info: {sha: {message, author, at_ms}}, last_bad}
+files/live/bundles/<sha>/    hubcore/  ui/  meta.json {hubcore_hash, ui_hash}
+```
+
+Only the current and previous bundles are kept. A missing token or config
+means live updates are simply off (`problem: "no_token"`).
+
+### Checking and fetching
+
+Every 60 seconds (first check 20 seconds after start), unless disabled:
+`GET https://api.github.com/repos/{repo}/commits/{branch}` with the token and
+`If-None-Match`. A new head that is not in `bad` is fetched as
+`/repos/{repo}/zipball/{sha}` and only the two live directories are taken
+from it. A bundle is refused (`bad_bundle`, the sha goes to `bad`) when:
+
+- a path is absolute, contains `..`, is a link, or has an extension outside
+  `.py` for `hubcore` and `.html .css .js .json .svg .png .jpg .jpeg .webp
+  .woff2 .txt` for `ui`;
+- it has more than 400 files, more than 8 MiB in all, or a file over 3 MiB;
+- `ui/index.html`, `hubcore/__init__.py` or `hubcore/api.py` is missing;
+- any `.py` does not compile;
+- `hubcore/__init__.py` says `NEEDS_KERNEL = n` with `n` above `KERNEL`
+  (`why` then says the hub needs a new install).
+
+Each tree gets a hash (sha256 over sorted relative paths and bytes). If both
+equal the running code's hashes the commit is recorded and nothing happens.
+If only `ui` differs: `liveReloadUi`. Otherwise: restart.
+
+The factory code's hashes are written at build time to `hubboot/_built.py`
+(`HUBCORE_HASH`, `UI_HASH`, `APK`); when the installed `APK` stamp differs
+from `state.apk`, the hub drops to factory code and forgets `bad`: an install
+always wins over what was live before it.
+
+### A bad commit
+
+- Does not start: `start` falls back as above, in the same launch.
+- Kills the app: `boots` counts launches of a `trying` bundle; the third
+  launch marks it bad and runs the previous bundle (or factory).
+- Starts but shows nothing: no `ui_ready()` within 60 seconds of a restart,
+  or 30 seconds of a screen reload, marks it bad and goes back.
+- Healthy: started, `ui_ready()` arrived, and 30 seconds have passed. Then
+  `trying` becomes `current`.
+
+`last_bad` keeps `{sha, message, author, why}`; `why` is one or two lines (the
+exception type, message and `file:line` inside the bundle), never file
+contents. `hubcore` tells both agents in the hub chat when a commit was
+undone, with `why`, and toasts it on screen.
+
+### State, commands and the agents
+
+```
+state.live = null | {
+  enabled: bool, repo, branch,
+  state: "factory" | "live" | "trying",
+  sha, message, author, at_ms,          // of the code running now; "" and 0 for factory
+  previous: bool,                       // there is an earlier bundle to go back to
+  checked_ms, problem: "" | "no_token" | "offline" | "refused" | "bad_bundle",
+  last_bad: null | {sha, message, author, why}
+}
+```
+
+`null` when `hubboot` is absent. UI command `{cmd: "live", action}` with the
+`request` actions. `previous` runs the earlier bundle and marks the current
+sha bad so it is not fetched again; `factory` does the same with the built-in
+code; a newer commit is followed as usual afterwards. Settings has a "Live
+updates" section: what is running (short sha, first line of the message,
+author, when), the last check and any problem in words, the last undone
+commit and why, and the buttons Check now, Previous version, Factory version
+and a Follow the repository switch.
+
+When a new bundle turns healthy the hub toasts "Hub updated: <message> (by
+<author>)" and adds a feed line (kind `update`, 24 hours).
+
+Agent command `hub.update.now`: check the repository now. Replies
+`{checking: true, running: "<short sha or factory>"}`. `hub.status` carries
+`code: {running, state, last_bad}`.

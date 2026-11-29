@@ -12,14 +12,19 @@
  *   ready with a track, not signed in, still starting)
  *   #house (fifteen made-up devices of every kind in three rooms and Other, two agents, three scenes; opens the House page)
  *   #house-empty (the house lists nothing: there is no House page) #camera (the camera pill, with a why)
+ *   #live (Settings open on a live update: an earlier version to go back to, and an undone commit with its why)
+ *   #live-factory (Settings open on the version installed on the tablet, with no repository token)
  * Hooks for the preview console: __mock.emit(message), __mock.navigate(page, agent, by, id), __mock.toast(message),
  *   __mock.prompt with an object or null, __mock.state(), __mock.push(),
  *   __mock.design('rainy' | 'paper' | 'custom-page' | a design object | null),
  *   __mock.music(an object of state.music fields, or null for nothing loaded), __mock.musicArt(id, data),
  *   __mock.musicList(a music_list message), __mock.musicThumb(id, data)
  *   __mock.house(an object, pushed as state.house as it is), __mock.camera(an object or null, pushed as state.camera as it is)
+ *   __mock.live(an object or null, pushed as state.live as it is; null by default, so there is no Live updates section)
  * A house command marks its device (or scene) pending at once and applies the change 900 ms later; a device or scene whose id
  * contains "dead" stays pending for 3 s and then shows "No answer" (failed) for 3 s.
+ * A live command answers like the core: check stamps checked_ms (nothing without a token), previous and factory change what is
+ * running 600 ms later, enable and disable flip enabled.
  */
 (function () {
   'use strict';
@@ -73,6 +78,7 @@
     design_history: [],
     house: { devices: [], scenes: [], agents: [] },
     camera: null,
+    live: null,
     music: { access: false, installed: true, app: '', package: '', title: '', artist: '', album: '', playing: false,
              position_ms: 0, duration_ms: 0, at: 0, volume: 40, art_id: '', browse: false, status: '' },
     weather: {
@@ -499,6 +505,14 @@
     houseContent();
   } else if (scenario === 'camera') {
     S.camera = { agent: 'bob', why: 'Checking whether the front door is closed', since_ms: now };
+  } else if (scenario === 'live' || scenario === 'live-factory') {
+    S.live = scenario === 'live'
+      ? { enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'live', sha: '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b',
+          message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera', at_ms: now - 5 * MIN, previous: true, checked_ms: now - 2 * MIN, problem: '',
+          last_bad: { sha: '9d41e07c2b8a5f3e6d1c0b9a8f7e6d5c4b3a2f1e', message: 'Add a faster weather refresh', author: 'Jo Park',
+            why: 'AttributeError: module hubcore.weather has no attribute fetch_now\nhubcore/api.py:41' } }
+      : { enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'factory', sha: '', message: '', author: '', at_ms: 0, previous: false,
+          checked_ms: 0, problem: 'no_token', last_bad: null };
   } else if (scenario === 'agents' || scenario === 'agents-view') {
     agentsContent();
   } else if (scenario === 'design-rainy' || scenario === 'design-paper' || scenario === 'design-custom-page') {
@@ -595,7 +609,7 @@
     switch (c.cmd) {
       case 'get_state':
         push();
-        if (scenario === 'settings') setTimeout(function () { window.hub.openSettings(); }, 30);
+        if (scenario === 'settings' || scenario === 'live' || scenario === 'live-factory') setTimeout(function () { window.hub.openSettings(); }, 30);
         if (scenario === 'page-calendar-agenda') setTimeout(function () { window.hub.goPage('calendar'); window.hub.calMode('agenda'); }, 30);
         else if (/^page-/.test(scenario)) setTimeout(function () { window.hub.goPage(scenario.slice(5)); }, 30);
         else if (scenario === 'agents-view') setTimeout(function () { window.hub.showView('pepper'); }, 30);
@@ -684,6 +698,7 @@
       case 'interact': interact(c); break;
       case 'music': musicCmd(c); break;
       case 'house': houseCmd(c); break;
+      case 'live': liveCmd(c); break;
       case 'close_view':
         S.views = S.views.filter(function (v) { return v.id !== c.id; }); push(); break;
       case 'clear_tile':
@@ -716,6 +731,31 @@
         break;
       default:
         break;
+    }
+  }
+
+  /* what the core does with a live command: the earlier bundle is the one before the current commit, and going back leaves it running */
+  function liveCmd(c) {
+    var L = S.live;
+    if (!L) return;
+    if (c.action === 'check') {
+      if (L.problem === 'no_token') return;
+      L.checked_ms = Date.now(); push();
+    } else if (c.action === 'previous') {
+      if (!L.previous) return;
+      later(function () {
+        Object.assign(L, { state: 'live', sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', message: 'Bigger weather icons', author: 'Jo Park',
+          at_ms: Date.now() - 26 * HOUR, previous: false });
+        push();
+      }, 600);
+    } else if (c.action === 'factory') {
+      if (L.state === 'factory') return;
+      later(function () {
+        Object.assign(L, { state: 'factory', sha: '', message: '', author: '', at_ms: 0, previous: false });
+        push();
+      }, 600);
+    } else if (c.action === 'enable' || c.action === 'disable') {
+      L.enabled = c.action === 'enable'; push();
     }
   }
 
@@ -849,6 +889,8 @@
     musicThumb: function (id, data) { emit({ type: 'music_thumb', id: id, data: data }); },
     /* state.house and state.camera exactly as given (nothing is filled in or checked), pushed at once */
     house: function (o) { S.house = JSON.parse(JSON.stringify(o === undefined ? null : o)); push(); },
-    camera: function (o) { S.camera = o === undefined || o === null ? null : JSON.parse(JSON.stringify(o)); push(); }
+    camera: function (o) { S.camera = o === undefined || o === null ? null : JSON.parse(JSON.stringify(o)); push(); },
+    /* state.live exactly as given (nothing is filled in or checked), null for none, pushed at once */
+    live: function (o) { S.live = o === undefined || o === null ? null : JSON.parse(JSON.stringify(o)); push(); }
   };
 })();

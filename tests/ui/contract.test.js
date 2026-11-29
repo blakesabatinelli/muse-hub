@@ -411,6 +411,37 @@ const path = require('path');
     }
   }
 
+  /* live updates, drawn from the real core's snapshots */
+  for (const name of ['live_running', 'live_undone']) if (!states[name]) check(false, `${name}: snapshot present`);
+  if (states.live_running && states.live_undone) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.addInitScript(() => { window.__sent = []; window.HubNative = { send: s => window.__sent.push(JSON.parse(s)) }; });
+    await page.goto(page_url);
+    const read = () => page.evaluate(() => { const t = id => { const n = document.getElementById(id); return n && !n.hidden ? n.textContent : null; };
+      return { sec: !!document.getElementById('liveSection'), run: t('live-run'), by: t('live-by'), repo: t('live-repo'), note: t('live-note') === null ? null : t('live-note-t'), why: t('live-note-why'),
+        prev: !!document.getElementById('live-btn-previous') && !document.getElementById('live-btn-previous').hidden, fac: !!document.getElementById('live-btn-factory') && !document.getElementById('live-btn-factory').hidden }; });
+    await page.evaluate(s => window.hub.receive(JSON.stringify(s)), states.agents_content || states.live_running);
+    await page.waitForTimeout(300);
+    await page.click('#gearBtn'); await page.waitForSelector('#settings:not([hidden])');
+    await page.evaluate(s => window.hub.receive(JSON.stringify(s)), states.live_running);
+    await page.waitForTimeout(300);
+    const a = await read(), L = states.live_running.live;
+    check(a.sec && a.run === `Running ${L.sha.slice(0, 7)}: ${L.message}` && a.by.startsWith(`by ${L.author}, `) && a.repo === `Following ${L.repo} (${L.branch})` && a.prev && a.fac && a.note === null,
+      `live_running: Settings says what runs, by whom, and offers both ways back ${JSON.stringify(a)}`);
+    await page.evaluate(s => window.hub.receive(JSON.stringify(s)), states.live_undone);
+    await page.waitForTimeout(300);
+    const b = await read(), U = states.live_undone.live;
+    check(b.run === 'Running the version installed on this tablet.' && b.note === `Undone: ${U.last_bad.sha.slice(0, 7)} "${U.last_bad.message}" by ${U.last_bad.author}` && b.why === U.last_bad.why && !b.prev && !b.fac,
+      `live_undone: the factory version runs and the undone commit is shown with its reason ${JSON.stringify(b)}`);
+    const before = states.agents_content ? await page.evaluate(s => { window.hub.receive(JSON.stringify(s)); return !document.getElementById('liveSection'); }, states.agents_content) : true;
+    check(before, 'a core without live updates (live: null) shows no Live updates section');
+    check(errors.length === 0, `live updates: no script errors ${errors.join(' | ')}`);
+    await page.close();
+  }
+
   await browser.close();
   console.log(failed ? `${failed} check(s) failed` : 'All contract checks passed');
   process.exit(failed ? 1 : 0);

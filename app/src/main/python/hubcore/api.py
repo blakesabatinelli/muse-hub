@@ -43,6 +43,13 @@ def stop() -> None:
         hub.stop_thread()
 
 
+def busy() -> bool:
+    """True while a conversation is running or a pairing is in progress (hubboot waits for this
+    before it restarts the app for a live update)."""
+    hub = _hub
+    return bool(hub is not None and hub.busy())
+
+
 def command(raw: str) -> None:
     if _hub is not None:
         _hub.command(str(raw))

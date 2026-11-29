@@ -82,6 +82,8 @@ class FakeNative:
     ambient = 0
     def ambientLevel(self): return self.ambient
     def wakeSensitivity(self, level): self.calls.append(("wakeSensitivity", level))
+    def liveReloadUi(self, root): self.calls.append(("liveReloadUi", root))
+    def liveRestart(self): self.calls.append(("liveRestart",))
 
     def speakerFlush(self) -> int:
         self.calls.append(("speakerFlush",))

@@ -1,5 +1,6 @@
 package home.musehub
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -33,6 +34,7 @@ class HubService : Service() {
     private lateinit var ble: BlePeripheral
     private lateinit var music: MusicControl
     @Volatile private var api: PyObject? = null
+    @Volatile private var loader: PyObject? = null      // hubboot: picks which code runs and keeps it updated
     @Volatile private var micOk = false
     @Volatile private var micDetail = "Starting the microphone"
     private var tts: TextToSpeech? = null
@@ -75,17 +77,33 @@ class HubService : Service() {
         try {
             speaker.start()
             if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-            val module = Python.getInstance().getModule("hubcore.api")
+            // The loader decides whether the hub's logic comes from the app or from the newest good
+            // commit, and falls back by itself. hubcore must not be touched before it has run.
+            val boot = Python.getInstance().getModule("hubboot")
             val importDir = File(getExternalFilesDir(null) ?: filesDir, "import")
-            val bridge = NativeBridge(speaker, mic, wake, ble, music, HubCamera(applicationContext), ::say, ::reportMic)
-            val problem = module.callAttr(
+            val bridge = NativeBridge(speaker, mic, wake, ble, music, HubCamera(applicationContext), ::say, ::reportMic, ::relaunch)
+            val problem = boot.callAttr(
                 "start", filesDir.absolutePath, importDir.absolutePath, TimeZone.getDefault().id, bridge,
             ).toString()
+            loader = boot
             if (problem.isNotEmpty()) {
                 fatal(problem)
                 return
             }
+            val module = Python.getInstance().getModule("hubcore.api")
+            Log.i(TAG, "hub logic loaded from " + (module["__file__"]?.toString() ?: "?"))
             api = module
+            HubBus.uiReady = {
+                try {
+                    boot.callAttr("ui_ready")
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "ui_ready failed: $e")
+                }
+            }
+            val root = boot.callAttr("ui_root").toString()
+            Log.i(TAG, "screens come from " + if (root.isEmpty()) "the app" else root)
+            HubBus.uiRoot = root
+            if (HubBus.loadedRoot == root) HubBus.uiReady?.invoke() else HubBus.showUi?.invoke(root)
             HubBus.toCore = { json -> call("command", json) }
             mic.start()
             music.start()
@@ -98,6 +116,29 @@ class HubService : Service() {
             Log.e(TAG, "boot failed", e)
             fatal("The hub could not start: ${e.javaClass.simpleName}. See adb logcat.")
         }
+    }
+
+    /** Start the app again in a moment, then end this process, so new logic loads into a clean Python. */
+    private fun relaunch() {
+        Log.i(TAG, "restarting to load new hub logic")
+        try {
+            val intent = Intent(applicationContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            val pending = PendingIntent.getActivity(
+                applicationContext, 9, intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            (getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+                .set(AlarmManager.RTC, System.currentTimeMillis() + 800, pending)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "could not schedule the restart: $e")        // the service is sticky: Android brings it back
+        }
+        Thread({
+            try {
+                loader?.callAttr("stop")
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "stop before restart failed: $e")
+            }
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }, "hub-restart").start()
     }
 
     private fun fatal(message: String) {
@@ -168,11 +209,13 @@ class HubService : Service() {
 
     override fun onDestroy() {
         HubBus.toCore = null
-        val module = api
+        HubBus.uiReady = null
+        val module = loader
         api = null
+        loader = null
         mic.stop()
         try {
-            module?.callAttr("stop")
+            module?.callAttr("stop")        // the loader stops the logic it started
         } catch (e: RuntimeException) {
             Log.w(TAG, "core stop failed: $e")
         }

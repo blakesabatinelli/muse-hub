@@ -9,8 +9,10 @@ __pycache__/
 tests/ui/shots/
 # SDK tokens and anything else that belongs to one household. Never commit.
 local/
+app/src/main/python/hubboot/_built.py
 .kotlin/
 .DS_Store
 node_modules/
 .venv/
 *.pyc
+.ruff_cache/

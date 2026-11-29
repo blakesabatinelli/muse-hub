@@ -175,6 +175,30 @@ function barAudit() {
   return out;
 }
 
+/* Runs in the page, with Settings open on a live state: the Live updates section stays inside the sheet, nothing in it spills sideways, the
+ * three buttons do not overlap, and every button and the switch are at least 56px. */
+function liveAudit() {
+  const out = [], R = (e) => e.getBoundingClientRect(), sec = document.getElementById('liveSection');
+  if (!sec) return ['the section is not there'];
+  const body = document.getElementById('sheetBody'), br = R(body);
+  if (body.scrollWidth > body.clientWidth + 1) out.push('the sheet scrolls sideways');
+  [sec].concat(Array.from(sec.querySelectorAll('*'))).forEach((e) => {
+    const r = R(e);
+    if (!r.width && !r.height) return;
+    if (r.right > br.right + 0.5 || r.left < br.left - 0.5) out.push((e.id || e.className || e.tagName) + ' leaves the sheet');
+    if (e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline') out.push((e.id || e.className || e.tagName) + ' spills');
+  });
+  const btns = Array.from(sec.querySelectorAll('button')).filter((b) => !b.hidden && R(b).width > 0);
+  btns.forEach((b, i) => {
+    const a = R(b);
+    if (a.height < 55.5 || a.width < 55.5) out.push('a button is ' + Math.round(a.width) + 'x' + Math.round(a.height));
+    for (let j = i + 1; j < btns.length; j++) { const c = R(btns[j]); if (Math.min(a.right, c.right) - Math.max(a.left, c.left) > 1 && Math.min(a.bottom, c.bottom) - Math.max(a.top, c.top) > 1) out.push('two buttons overlap'); }
+  });
+  const row = R(document.getElementById('live-follow').closest('label'));
+  if (row.height < 55.5) out.push('the switch row is ' + Math.round(row.height) + 'px');
+  return out;
+}
+
 async function openDesign(browser, url, size, variant, design, state) {
   const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
   const errors = [];
@@ -186,12 +210,15 @@ async function openDesign(browser, url, size, variant, design, state) {
   await page.evaluate(d => window.__mock.design(d), design);
   await page.addStyleTag({ content: '#toasts{display:none!important}' });
   await page.waitForTimeout(400);
-  if (variant.mutate) {
+  if (variant.mutate || variant.now) {
     await page.evaluate(src => {
       const s = window.__mock.state();
-      (new Function('s', 'return (' + src + ')(s)'))(s);
+      /* the mock's night hours follow the real clock; with the clock set to a morning hour they could cover it
+       * (they did, every afternoon), and a design drawn in the night view shows no widgets at all */
+      s.settings.night = { start: '00:00', end: '00:00' };
+      if (src) (new Function('s', 'return (' + src + ')(s)'))(s);
       window.hub.receive(JSON.stringify(s));
-    }, variant.mutate.toString());
+    }, variant.mutate ? variant.mutate.toString() : '');
   }
   await page.waitForTimeout(500);
   return { page, errors };
@@ -346,10 +373,46 @@ async function main() {
       }
     }
   }
+  /* The Live updates section of Settings, on made-up states: running a commit, trying one, the factory version with a problem, and an
+   * undone commit with its why (and long values), at both tablet sizes, audited and photographed. */
+  {
+    const SHA = '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b';
+    const base = { enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'live', sha: SHA, message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera', at_ms: Date.now() - 5 * 60000, previous: true, checked_ms: Date.now() - 2 * 60000, problem: '', last_bad: null };
+    const bad = { sha: '9d41e07c2b8a5f3e6d1c0b9a8f7e6d5c4b3a2f1e', message: 'Add a faster weather refresh', author: 'Jo Park', why: 'AttributeError: module hubcore.weather has no attribute fetch_now\nhubcore/api.py:41' };
+    const LIVES = {
+      running: base,
+      trying: Object.assign({}, base, { state: 'trying' }),
+      'factory-no-token': Object.assign({}, base, { state: 'factory', sha: '', message: '', author: '', at_ms: 0, previous: false, checked_ms: 0, problem: 'no_token' }),
+      'undone-commit': Object.assign({}, base, { last_bad: bad }),
+      'long-values': Object.assign({}, base, { repo: 'o'.repeat(100), branch: 'b'.repeat(60), message: 'A very long first line of a commit message that just keeps going and going ' + 'x'.repeat(60), author: 'An Author With A Rather Long Name And More'.slice(0, 60), problem: 'refused',
+        last_bad: Object.assign({}, bad, { message: 'm'.repeat(120), why: 'FileNotFoundError: No such file or directory: ' + 'p'.repeat(200) + '\nhubcore/' + 'q'.repeat(60) + '.py:41' }) })
+    };
+    for (const size of [[1280, 800], [800, 1280]]) {
+      for (const [ln, l] of Object.entries(LIVES)) {
+        const tag = `live updates ${ln} at ${size[0]}x${size[1]}`;
+        const page = await browser.newPage({ viewport: { width: size[0], height: size[1] } });
+        const errors = [];
+        page.on('pageerror', e => errors.push(String(e)));
+        page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+        await page.goto(url);
+        await page.waitForTimeout(200);
+        await page.evaluate(x => window.__mock.live(x), l);
+        await page.evaluate(() => window.hub.openSettings());
+        await page.waitForTimeout(300);
+        await page.evaluate(() => document.getElementById('liveSection').scrollIntoView());
+        await page.waitForTimeout(150);
+        const bad2 = await page.evaluate(liveAudit);
+        check(errors.length === 0, `${tag}: no script errors ${errors.join(' | ')}`);
+        check(bad2.length === 0, `${tag}: inside the sheet, nothing spills, touch targets are 56px ${list(bad2)}`);
+        await page.screenshot({ path: path.join(out, `gallery-${tag.replace(/ /g, '-')}.png`) });
+        await page.close();
+      }
+    }
+  }
   await browser.close();
   console.log(failed ? `${failed} gallery checks FAILED` : 'All gallery checks passed');
   process.exit(failed ? 1 : 0);
 }
 
-module.exports = { audit, ink, barAudit, houseAudit };
+module.exports = { audit, ink, barAudit, houseAudit, liveAudit };
 if (require.main === module) main();

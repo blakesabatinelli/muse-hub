@@ -66,31 +66,31 @@ HOME_LAYOUTS = {
         "about": "a huge clock and little else; calm",
         "grid": [_w("clock", 1, 1, 8, 5), _w("date", 1, 6, 8, 1), _w("timers", 1, 7, 8, 1),
                  _w("weather", 9, 1, 4, 3), _w("@side", 9, 4, 4, 4), _w("headline", 1, 8, 12, 1)],
-        "slots": {"side": ("today", ("today", "cards", "tiles", "message"))},
+        "slots": {"side": ("today", ("today", "tiles", "message"))},
     },
     "family": {
-        "about": "the day at a glance: clock, weather by the hour, today's events, cards",
+        "about": "the day at a glance: clock, weather by the hour, today's events, news",
         "grid": [_w("clock", 1, 1, 7, 3), _w("weather", 8, 1, 5, 3, detail="hours"),
                  _w("today", 1, 4, 5, 4), _w("@main", 6, 4, 4, 4), _w("@corner", 10, 4, 3, 2),
                  _w("tiles", 10, 6, 3, 2), _w("headline", 1, 8, 12, 1)],
-        "slots": {"main": ("cards", ("cards", "news", "message")),
+        "slots": {"main": ("news", ("news", "message")),
                   "corner": ("date", ("date", "timers", "message"))},
     },
     "planner": {
         "about": "the week calendar takes the screen; clock and weather down the side",
         "grid": [_w("clock", 1, 1, 4, 2), _w("date", 1, 3, 4, 1), _w("weather", 1, 4, 4, 2),
                  _w("@side", 1, 6, 4, 3), _w("week", 5, 1, 8, 8)],
-        "slots": {"side": ("timers", ("timers", "tiles", "cards", "message"))},
+        "slots": {"side": ("timers", ("timers", "tiles", "message"))},
     },
     "newsroom": {
         "about": "headlines lead; clock, weather and today down the side",
         "grid": [_w("clock", 1, 1, 5, 2), _w("weather", 1, 3, 5, 2), _w("today", 1, 5, 5, 4),
                  _w("news", 6, 1, 7, 5), _w("@below", 6, 6, 7, 3)],
-        "slots": {"below": ("cards", ("cards", "tiles", "timers", "message"))},
+        "slots": {"below": ("tiles", ("tiles", "timers", "message"))},
     },
     "kitchen": {
-        "about": "for cooking: clock, timers and cards up front",
-        "grid": [_w("clock", 1, 1, 6, 3), _w("timers", 7, 1, 6, 3), _w("cards", 1, 4, 6, 5),
+        "about": "for cooking: clock, timers and headlines up front",
+        "grid": [_w("clock", 1, 1, 6, 3), _w("timers", 7, 1, 6, 3), _w("news", 1, 4, 6, 5),
                  _w("@side", 7, 4, 6, 3), _w("tiles", 7, 7, 6, 2)],
         "slots": {"side": ("today", ("today", "message", "news"))},
     },
@@ -98,7 +98,7 @@ HOME_LAYOUTS = {
         "about": "a wide clock over the forecast and the day",
         "grid": [_w("clock", 1, 1, 12, 4), _w("weather", 1, 5, 5, 4, detail="days"),
                  _w("today", 6, 5, 4, 4), _w("@side", 10, 5, 3, 4)],
-        "slots": {"side": ("tiles", ("tiles", "timers", "cards", "message"))},
+        "slots": {"side": ("tiles", ("tiles", "timers", "message"))},
     },
 }
 
@@ -120,8 +120,8 @@ PAGE_TEMPLATES = {
         "grid": [_w("week", 1, 1, 8, 8), _w("?message", 9, 1, 4, 4), _w("today", 9, 5, 4, 4)],
     },
     "board": {
-        "about": "cards beside a table or note; give table or message",
-        "grid": [_w("cards", 1, 1, 6, 8), _w("?table", 7, 1, 6, 4), _w("tiles", 7, 5, 6, 2),
+        "about": "headlines beside a table or note; give table or message",
+        "grid": [_w("news", 1, 1, 6, 8), _w("?table", 7, 1, 6, 4), _w("tiles", 7, 5, 6, 2),
                  _w("timers", 7, 7, 6, 2)],
     },
 }

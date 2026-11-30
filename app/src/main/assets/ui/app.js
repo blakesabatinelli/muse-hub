@@ -19,8 +19,8 @@
   var armed = {};             // button key -> timeout id (two-tap confirmations)
   var curTheme = '';
   var page = 0;
-  var PAGES = ['home', 'calendar', 'cards', 'news', 'weather', 'music'];
-  var PAGE_LABELS = ['Home', 'Calendar', 'Cards', 'News', 'Weather', 'Music'];
+  var PAGES = ['home', 'calendar', 'news', 'weather', 'music'];
+  var PAGE_LABELS = ['Home', 'Calendar', 'News', 'Weather', 'Music'];
   var MUSIC_PAGE = PAGES.indexOf('music');
   var HOUSE_PAGE = PAGES.length;  // the House page, right after Music; it is in the track only while houseOn
   var houseOn = false;            // state.house lists something: the House page exists
@@ -344,7 +344,6 @@
   var RAIL_ICONS = [
     SV + '<path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V19a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.5"/><path d="M10 20v-5h4v5"/></svg>',
     ICONS.cal,
-    ICONS.card,
     ICONS.news,
     SV + '<path d="M7.5 19h9.5a4 4 0 0 0 .5-7.97A5.6 5.6 0 0 0 6.6 12.3 3.4 3.4 0 0 0 7.5 19z"/></svg>',
     ICONS.note
@@ -977,7 +976,7 @@
           cur.checks = cur.checks || {};
           cur.checks[str(c.id)] = !on;
           send({ cmd: 'interact', target: 'card', id: str(f.id), kind: 'check', item: str(c.id), checked: !on });
-          renderFeed(); renderDesign();
+          renderDesign();
         });
         list.appendChild(row);
       });
@@ -1001,7 +1000,7 @@
             if (opt[str(f.id)] && opt[str(f.id)].answered) return;
             (opt[str(f.id)] = opt[str(f.id)] || {}).answered = str(b.id);
             send({ cmd: 'interact', target: 'card', id: str(f.id), kind: 'button', button: str(b.id) });
-            renderFeed(); renderDesign();
+            renderDesign();
           });
         }
         bar.appendChild(bt);
@@ -1010,7 +1009,7 @@
     }
   }
 
-  /* one card as the Cards page draws it: who and when, title, text, its buttons and checklist, and a way to dismiss it */
+  /* one card as the cards widget draws it: who and when, title, text, its buttons and checklist, and a way to dismiss it */
   function cardNode(f, now) {
     var kind = KINDS[f.kind] ? f.kind : 'card';
     var card = el('article', 'card kind-' + kind);
@@ -1027,50 +1026,6 @@
     x.appendChild(icon(ICONS.x));
     card.appendChild(x);
     return card;
-  }
-
-  function renderFeed() {
-    var items = feedItems(), now = nowMs();
-    var sig = agentsSig() + '#' + JSON.stringify(opt) + '#' + items.map(feedSig).join('|');
-    if (!changed('feed', sig)) return;
-
-    /* home: only the newest card, plus a "+N more" hint */
-    var home = $('feedHome');
-    clear(home);
-    home.hidden = !items.length;
-    $('hm').setAttribute('data-cards', items.length ? '1' : '0');
-    if (items.length) {
-      var f0 = items[0], k0 = KINDS[f0.kind] ? f0.kind : 'card';
-      setAgentVars(home, (agentById(f0.agent) || {}).color);
-      home.appendChild(el('i', 'e-bar'));
-      var hm = el('div', 'e-main');
-      var meta = feedMeta(f0, k0, now);
-      if (items.length > 1) meta.appendChild(el('span', 'more', (items.length - 1) + ' more'));
-      hm.appendChild(meta);
-      hm.appendChild(el('h3', null, str(f0.title) || str(f0.text)));
-      home.appendChild(hm);
-    }
-
-    /* cards page */
-    var box = $('feedList'), sc = $('cardsScroll'), st = sc.scrollTop;
-    clear(box);
-    items.forEach(function (f) { box.appendChild(cardNode(f, now)); });
-    sc.scrollTop = st;
-    updateCardsEmpty();
-  }
-
-  function updateCardsEmpty() {
-    var fl = $('feedList'), tl = $('timersList');
-    var hasF = !!fl.querySelector('.card'), hasT = !!tl.querySelector('.timer');
-    var e = fl.querySelector('.empty');
-    if (!hasF && !hasT) {
-      if (!e) fl.appendChild(emptyState('feed', 'Nothing here yet', 'Cards, reminders and replies from your assistants will show up here.'));
-    } else if (e) fl.removeChild(e);
-    var n = fl.querySelectorAll('.card').length, t = tl.querySelectorAll('.timer').length;
-    var bits = [];
-    if (t) bits.push(t + (t === 1 ? ' timer' : ' timers'));
-    if (n) bits.push(n + (n === 1 ? ' card' : ' cards'));
-    setText($('cardsSub'), bits.join(', '));
   }
 
   function timerRow(t, big) {
@@ -1097,11 +1052,11 @@
     var root = document.documentElement, perHome = isPortrait() || root.hasAttribute('data-banner') || root.hasAttribute('data-pbar') ? 1 : 2;   // one row when the column is short: portrait, or the mic banner or the player bar is up
     var sig = agentsSig() + '#' + perHome + '#' + list.map(function (t) { return [t.id, t.label, t.ends, t.agent].join('~'); }).join('|');
     if (!changed('timers', sig)) return;
-    var box = $('timers'), full = $('timersList');
-    clear(box); clear(full);
+    var box = $('timers');
+    clear(box);
     box.hidden = !list.length;
     $('hm').setAttribute('data-timers', String(Math.min(list.length, perHome)));
-    /* Home shows the soonest timers (two, one in portrait); the rest wait on the Cards page */
+    /* Home shows the soonest timers (two, one in portrait) */
     var soon = list.slice().sort(function (a, b) { return num(a.ends, 0) - num(b.ends, 0); });
     if (soon.length) {
       soon.slice(0, perHome).forEach(function (t) { box.appendChild(timerRow(t, false)); });
@@ -1110,9 +1065,7 @@
     $('timersMore').hidden = more <= 0;
     $('hm').setAttribute('data-more', more > 0 ? '1' : '0');
     setText($('timersMore'), more > 0 ? more + (more === 1 ? ' more timer' : ' more timers') : '');
-    soon.forEach(function (t) { full.appendChild(timerRow(t, true)); });
     tickTimers();
-    updateCardsEmpty();
   }
 
   function tickTimers() {
@@ -3854,7 +3807,7 @@
   /* ---- weather */
 
   W.weather = {
-    box: true, ref: [26, 8], go: 4,
+    box: true, ref: [26, 8], go: 3,
     sig: function (sp) { return JSON.stringify([S && S.weather || null, sp.options.detail]); },
     build: function (it) {
       var n = it.el, w = S && S.weather, o = it.spec.options;
@@ -4133,8 +4086,10 @@
     },
     build: function (it) {
       var n = it.el, list = timersSorted();
+      /* no timer running, no timers cell: it stays out of the way until one starts */
+      if (!list.length) { n.style.display = 'none'; return; }
+      n.style.display = '';
       n.appendChild(wHead('Timers'));
-      if (!list.length) { n.appendChild(wQuiet('No timers running', 'Ask an assistant to start one.')); return; }
       var lst = el('div', 'wl');
       list.forEach(function (t) { lst.appendChild(timerRow(t, false)); });
       n.appendChild(lst);
@@ -4176,19 +4131,19 @@
         main.addEventListener('click', function (e) {
           if (!wasTap(e)) return;
           if (link && openArticle(link)) return;
-          if (curTheme !== 'night') goTo(3);
+          if (curTheme !== 'night') goTo(2);
         });
       } else {
         meta.appendChild(el('span', 'hl-src', 'News'));
         title.textContent = arr(S && S.settings && S.settings.news_feeds).length ? 'Headlines will appear here once your feeds load.' : 'Add a news feed in Settings to see headlines here.';
         n.classList.add('muted');
-        main.addEventListener('click', function (e) { if (wasTap(e) && curTheme !== 'night') goTo(3); });
+        main.addEventListener('click', function (e) { if (wasTap(e) && curTheme !== 'night') goTo(2); });
       }
       main.appendChild(meta); main.appendChild(title);
       row.appendChild(main);
       var all = el('button', 'hl-all', 'All news');
       all.type = 'button';
-      all.setAttribute('data-go', '3');
+      all.setAttribute('data-go', '2');
       all.appendChild(icon(ICONS.chev));
       row.appendChild(all);
       n.appendChild(row);
@@ -4196,8 +4151,9 @@
     fit: function (it, w, h, wu) {
       var n = it.el, meta = n.querySelector('.hl-meta'), title = n.querySelector('.hl-title'), all = n.querySelector('.hl-all');
       if (!title) return;
-      /* the "All news" link gives way in a narrow cell; then the title loses lines, then the small print goes */
-      var combos = [[0, 3], [0, 2], [0, 1], [1, 2], [1, 1]], k, pass;
+      /* the "All news" link gives way in a narrow cell; then the title loses lines, then the small print goes.
+       * One line first: the headline is a slim footer, not a squeezed box. */
+      var combos = [[0, 1], [1, 1], [0, 2], [1, 2], [0, 3]], k, pass;
       for (pass = 0; pass < 2; pass++) {
         all.hidden = pass === 1 || w < wu * 34;
         for (k = 0; k < combos.length; k++) {
@@ -4466,7 +4422,7 @@
   function lastSwipe() { return cbase() - 1 + customs.length; }
   function offset(i, dx) { return 'translate3d(calc(' + (-i * 100) + '% + ' + Math.round(dx) + 'px),0,0)'; }
 
-  /* the six pages, then one entry per open view (data-view); the one for the page on screen is current */
+  /* the pages, then one entry per open view (data-view); the one for the page on screen is current */
   function updateRail() {
     var items = $('railNav').children, pg = $('track').children, i;
     for (i = 0; i < items.length; i++) {
@@ -4609,7 +4565,7 @@
       renderClock();
       refreshAges();
       if (settingsOpen) { updateAgentCalLines(); updateLiveBox(); }
-      if (S) { renderCalendar(); renderFeed(); renderDesign(); renderMusic(); }
+      if (S) { renderCalendar(); renderDesign(); renderMusic(); }
       updateNow();
     }
     tickTimers();
@@ -4633,7 +4589,6 @@
     renderClock();
     renderWeather();
     renderCalendar();
-    renderFeed();
     renderTimers();
     renderStrip();
     renderHint();
@@ -4776,22 +4731,17 @@
     if (!wasTap(e)) return;
     var n = shownHeadline();
     if (n && openArticle(linkOf(n))) return;
-    if (curTheme !== 'night') goTo(3);
+    if (curTheme !== 'night') goTo(2);
   });
   /* tappable regions that are not buttons answer Enter and Space too */
   on('pgHome', 'keydown', function (e) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.hasAttribute && e.target.hasAttribute('data-go') && e.target.tagName !== 'BUTTON') { e.preventDefault(); e.target.click(); }
-  });
-  on('feedList', 'click', function (e) {
-    var b = e.target.closest ? e.target.closest('.x') : null;
-    if (b) send({ cmd: 'dismiss', id: b.getAttribute('data-id') });
   });
   function cancelTimer(e) {
     var b = e.target.closest ? e.target.closest('.x') : null;
     if (b) send({ cmd: 'cancel_timer', id: b.getAttribute('data-id') });
   }
   on('timers', 'click', cancelTimer);
-  on('timersList', 'click', cancelTimer);
   on('newsChips', 'click', function (e) {
     var b = e.target.closest ? e.target.closest('.chip') : null;
     if (!b) return;

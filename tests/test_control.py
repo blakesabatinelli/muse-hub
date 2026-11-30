@@ -584,7 +584,7 @@ def test_the_agents_design_the_hub_within_frameworks_and_the_family_keeps_the_la
         assert (design["by"], design["name"], design["theme"], design["layout"]) == ("pepper", "Rainy evening", "rainy", "family")
         assert design["look"]["base"] == "dark" and design["look"]["vars"]["--page"] == "#16202B"
         assert design["look"]["vars"]["--font"].startswith("Georgia") and design["look"]["corners"] == "round"
-        assert [w["widget"] for w in design["home"]] == ["clock", "weather", "today", "cards", "note", "tiles", "headline"]
+        assert [w["widget"] for w in design["home"]] == ["clock", "weather", "today", "news", "note", "tiles", "headline"]
         assert design["home"][4]["options"] == {"title": "Rain until nine", "text": "Soup weather."}
         page = design["pages"][0]
         assert page["title"] == "Game day" and [w["widget"] for w in page["layout"]] == ["block", "block", "tiles", "news", "today"]
@@ -598,7 +598,7 @@ def test_the_agents_design_the_hub_within_frameworks_and_the_family_keeps_the_la
         assert (seen["current"], seen["by"], seen["theme"], seen["layout"], seen["pages"]) == (
             "Rainy evening", "Pepper", "rainy", "family", ["Game day"])
         assert "ember" in seen["you_can_choose"]["themes"] and seen["you_can_choose"]["layouts"]["family"]["slots"] == {
-            "main": ["cards", "news", "message"], "corner": ["date", "timers", "message"]}
+            "main": ["news", "message"], "corner": ["date", "timers", "message"]}
         assert (await call(hub, "pepper", "hub.status"))["payload"]["design"]["by"] == "you"
 
         # An agent can send people to its own page by title.

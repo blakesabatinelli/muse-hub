@@ -30,12 +30,12 @@
 
           <!-- Page 1: Home -->
           <section id="pgHome" class="page pg-home" data-name="home" aria-label="Home">
-            <div class="hm" id="hm" data-cards="0" data-timers="0">
+            <div class="hm" id="hm" data-timers="0">
               <div class="lcol" id="lcol">
                 <div class="hero" id="hero">
                   <div class="clock" id="clock"><span id="clockTime"><span id="ckH">--</span><span class="colon">:</span><span id="ckM">--</span></span><span class="ap" id="clockAp"></span></div>
                   <div class="date" id="date"></div>
-                  <div class="wx-now" id="wxNow" data-go="4" role="button" tabindex="0"></div>
+                  <div class="wx-now" id="wxNow" data-go="3" role="button" tabindex="0"></div>
                 </div>
                 <div class="timers" id="timers" hidden></div>
                 <div class="foot"><div class="wake" id="hint"></div><span class="sh-more" id="timersMore" hidden></span></div>
@@ -43,7 +43,6 @@
 
               <div class="side" id="side">
                 <div class="today" id="evHome" data-go="1" role="button" tabindex="0"></div>
-                <div class="side-card" id="feedHome" data-go="2" role="button" tabindex="0" hidden></div>
               </div>
 
               <div class="glance" id="glance" hidden></div>
@@ -53,7 +52,7 @@
                   <span class="hl-meta"><span class="hl-src" id="tSrc"></span><span class="hl-age nage" id="tAge" data-ts="0"></span></span>
                   <span class="hl-title" id="tTitle"></span>
                 </button>
-                <button class="hl-all" id="allNews" type="button" data-go="3">All news<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+                <button class="hl-all" id="allNews" type="button" data-go="2">All news<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
               </div>
             </div>
             <div class="dg" id="dgHome" hidden></div>
@@ -90,18 +89,7 @@
             </div>
           </section>
 
-          <!-- Page 3: Cards -->
-          <section id="pgCards" class="page" data-name="cards" aria-label="Cards">
-            <div class="pg-w">
-              <header class="pg-h"><h2>Cards</h2><span class="pg-sub" id="cardsSub"></span></header>
-              <div class="scroll" id="cardsScroll">
-                <div id="timersList" class="cgrid"></div>
-                <div id="feedList" class="cgrid"></div>
-              </div>
-            </div>
-          </section>
-
-          <!-- Page 4: News -->
+          <!-- Page 3: News -->
           <section id="pgNews" class="page" data-name="news" aria-label="News">
             <div class="pg-w">
               <header class="pg-h"><h2>News</h2><span class="pg-sub upd" id="newsUpdated" data-ts="0"></span></header>
@@ -111,7 +99,7 @@
             </div>
           </section>
 
-          <!-- Page 5: Weather -->
+          <!-- Page 4: Weather -->
           <section id="pgWx" class="page" data-name="weather" aria-label="Weather">
             <div class="pg-w">
               <header class="pg-h"><h2>Weather</h2><span class="pg-sub" id="wxLoc"></span></header>
@@ -122,7 +110,7 @@
             </div>
           </section>
 
-          <!-- Page 6: Music, the remote for the music app on the tablet -->
+          <!-- Page 5: Music, the remote for the music app on the tablet -->
           <section id="pgMusic" class="page" data-name="music" aria-label="Music">
             <div class="pg-w">
               <header class="pg-h">
@@ -181,7 +169,7 @@
             </div>
           </section>
 
-          <!-- Page 7: an agent's view; reached from the rail or Home, never by swiping -->
+          <!-- Page 6: an agent's view; reached from the rail or Home, never by swiping -->
           <section id="pgView" class="page" data-name="view" aria-label="Agent view">
             <div class="pg-w">
               <header class="pg-h v-h">

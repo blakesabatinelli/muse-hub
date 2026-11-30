@@ -2,7 +2,7 @@
  * Logs every command UI -> core to window.__sent and answers with believable state.
  * Scenarios via URL hash: #call-listening #call-speaking #unpaired #pairing #night #settings
  *   #agent-calendar-none #agent-calendar-waiting (the agents' calendars: no access / being asked)
- *   #dark #light (pin the theme) #page-calendar #page-calendar-agenda #page-cards #page-news #page-weather
+ *   #dark #light (pin the theme) #page-calendar #page-calendar-agenda #page-news #page-weather
  *   #agents (two open views, three Home tiles, a card with buttons and a checklist, a handoff card)
  *   #agents-view (the same, with Pepper's view open) #prompt-ask #prompt-open (an agent asks to talk)
  *   #design-rainy #design-paper #design-custom-page (a house design: dark and serif with a designed Home and a page,

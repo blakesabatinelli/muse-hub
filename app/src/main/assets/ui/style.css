@@ -408,6 +408,7 @@ html[data-banner] .hm[data-more="0"] .foot { display: none; }
 
 /* timers, only when there are some: compact rows under the time */
 .timers { flex: none; display: flex; flex-direction: column; min-width: 0; margin-top: var(--s3); }
+.timers[hidden] { display: none; }   /* the display above beats the hidden attribute on its own */
 .timer { display: flex; align-items: center; gap: var(--s3); min-height: var(--hit); border-top: 1px solid var(--hairline); }
 .timer > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--idle)); }
 .timer-l { flex: 1 1 0; width: 0; min-width: 3.5em; font-size: var(--t1); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -577,9 +578,6 @@ html[data-theme="dark"] #dash:not([data-theme="light"]) .evb-in, #dash[data-them
 
 .cgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
 .cgrid:empty { display: none; }
-#timersList { margin-bottom: var(--s4); }
-#timersList:empty { margin-bottom: 0; }
-#feedList > .empty { grid-column: 1 / -1; }
 .card, .timer.big { position: relative; overflow: hidden; }
 .card { padding-right: calc(var(--hit) + var(--s2)); padding-left: calc(var(--s5) + 3px + var(--s3)); }
 .card::before, .timer.big::before { content: ""; position: absolute; left: var(--s5); top: var(--s5); bottom: var(--s5); width: 3px; border-radius: var(--r1); background: var(--c, var(--idle)); }

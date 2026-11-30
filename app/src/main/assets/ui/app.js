@@ -19,8 +19,8 @@
   var armed = {};             // button key -> timeout id (two-tap confirmations)
   var curTheme = '';
   var page = 0;
-  var PAGES = ['home', 'calendar', 'news', 'weather', 'music'];
-  var PAGE_LABELS = ['Home', 'Calendar', 'News', 'Weather', 'Music'];
+  var PAGES = ['home', 'calendar', 'cards', 'news', 'weather', 'music'];
+  var PAGE_LABELS = ['Home', 'Calendar', 'Cards', 'News', 'Weather', 'Music'];
   var MUSIC_PAGE = PAGES.indexOf('music');
   var HOUSE_PAGE = PAGES.length;  // the House page, right after Music; it is in the track only while houseOn
   var houseOn = false;            // state.house lists something: the House page exists
@@ -76,6 +76,18 @@
   }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
   function setText(n, t) { if (n.textContent !== t) n.textContent = t; }
+  /* the same, with one token (a short commit id) set in the monospace: the text content is unchanged, only a span wraps the token */
+  function setTextMono(n, t, token) {
+    var key = t + '|' + token;
+    if (n._mk === key && n.textContent === t) return;
+    n._mk = key;
+    var i = token ? t.indexOf(' ' + token) + 1 : 0;   // the token follows a space
+    if (i < 1) { n.textContent = t; return; }
+    n.textContent = '';
+    if (i > 0) n.appendChild(document.createTextNode(t.slice(0, i)));
+    n.appendChild(el('span', 'sha', token));
+    if (i + token.length < t.length) n.appendChild(document.createTextNode(t.slice(i + token.length)));
+  }
   function str(v) { return typeof v === 'string' ? v : (v === null || v === undefined ? '' : String(v)); }
   function num(v, d) {
     if (v === null || v === undefined || v === '') return d;
@@ -344,6 +356,7 @@
   var RAIL_ICONS = [
     SV + '<path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V19a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9.5"/><path d="M10 20v-5h4v5"/></svg>',
     ICONS.cal,
+    ICONS.card,
     ICONS.news,
     SV + '<path d="M7.5 19h9.5a4 4 0 0 0 .5-7.97A5.6 5.6 0 0 0 6.6 12.3 3.4 3.4 0 0 0 7.5 19z"/></svg>',
     ICONS.note
@@ -540,14 +553,14 @@
   function agentNames() {
     var list = arr(S && S.agents).filter(function (a) { return a && typeof a === 'object'; });
     if (!list.length) list = arr(S && S.settings && S.settings.agents).filter(function (a) { return a && typeof a === 'object'; });
-    return list.map(function (a) { return str(a.name).trim() || titleCase(str(a.id)); }).filter(Boolean);
+    return list.map(function (a) { return str(a.name).trim() || slotName(str(a.id)); }).filter(Boolean);
   }
   /* what the calendar surfaces say when nothing is connected: "Asking Bob for the calendar" while an agent is
    * being asked, otherwise where the calendar comes from */
   function calSetupLine() {
     var waiting = arr(S && S.agents).filter(function (a) {
       return a && typeof a === 'object' && a.calendar && typeof a.calendar === 'object' && a.calendar.status === 'waiting';
-    }).map(function (a) { return str(a.name).trim() || titleCase(str(a.id)); });
+    }).map(function (a) { return str(a.name).trim() || slotName(str(a.id)); });
     if (waiting.length) return 'Asking ' + waiting.join(' and ') + ' for the calendar';
     var names = agentNames();
     return 'Your calendar appears here once it is connected to ' + (names.length ? names.join(' or ') : 'your assistants') + ' in the Muse app.';
@@ -976,7 +989,7 @@
           cur.checks = cur.checks || {};
           cur.checks[str(c.id)] = !on;
           send({ cmd: 'interact', target: 'card', id: str(f.id), kind: 'check', item: str(c.id), checked: !on });
-          renderDesign();
+          renderFeed(); renderDesign();
         });
         list.appendChild(row);
       });
@@ -1000,7 +1013,7 @@
             if (opt[str(f.id)] && opt[str(f.id)].answered) return;
             (opt[str(f.id)] = opt[str(f.id)] || {}).answered = str(b.id);
             send({ cmd: 'interact', target: 'card', id: str(f.id), kind: 'button', button: str(b.id) });
-            renderDesign();
+            renderFeed(); renderDesign();
           });
         }
         bar.appendChild(bt);
@@ -1009,7 +1022,7 @@
     }
   }
 
-  /* one card as the cards widget draws it: who and when, title, text, its buttons and checklist, and a way to dismiss it */
+  /* one card as the Cards page draws it: who and when, title, text, its buttons and checklist, and a way to dismiss it */
   function cardNode(f, now) {
     var kind = KINDS[f.kind] ? f.kind : 'card';
     var card = el('article', 'card kind-' + kind);
@@ -1026,6 +1039,50 @@
     x.appendChild(icon(ICONS.x));
     card.appendChild(x);
     return card;
+  }
+
+  function renderFeed() {
+    var items = feedItems(), now = nowMs();
+    var sig = agentsSig() + '#' + JSON.stringify(opt) + '#' + items.map(feedSig).join('|');
+    if (!changed('feed', sig)) return;
+
+    /* home: only the newest card, plus a "+N more" hint */
+    var home = $('feedHome');
+    clear(home);
+    home.hidden = !items.length;
+    $('hm').setAttribute('data-cards', items.length ? '1' : '0');
+    if (items.length) {
+      var f0 = items[0], k0 = KINDS[f0.kind] ? f0.kind : 'card';
+      setAgentVars(home, (agentById(f0.agent) || {}).color);
+      home.appendChild(el('i', 'e-bar'));
+      var hm = el('div', 'e-main');
+      var meta = feedMeta(f0, k0, now);
+      if (items.length > 1) meta.appendChild(el('span', 'more', (items.length - 1) + ' more'));
+      hm.appendChild(meta);
+      hm.appendChild(el('h3', null, str(f0.title) || str(f0.text)));
+      home.appendChild(hm);
+    }
+
+    /* cards page */
+    var box = $('feedList'), sc = $('cardsScroll'), st = sc.scrollTop;
+    clear(box);
+    items.forEach(function (f) { box.appendChild(cardNode(f, now)); });
+    sc.scrollTop = st;
+    updateCardsEmpty();
+  }
+
+  function updateCardsEmpty() {
+    var fl = $('feedList'), tl = $('timersList');
+    var hasF = !!fl.querySelector('.card'), hasT = !!tl.querySelector('.timer');
+    var e = fl.querySelector('.empty');
+    if (!hasF && !hasT) {
+      if (!e) fl.appendChild(emptyState('feed', 'Nothing here yet', 'Cards, reminders and replies from your assistants will show up here.'));
+    } else if (e) fl.removeChild(e);
+    var n = fl.querySelectorAll('.card').length, t = tl.querySelectorAll('.timer').length;
+    var bits = [];
+    if (t) bits.push(t + (t === 1 ? ' timer' : ' timers'));
+    if (n) bits.push(n + (n === 1 ? ' card' : ' cards'));
+    setText($('cardsSub'), bits.join(', '));
   }
 
   function timerRow(t, big) {
@@ -1052,11 +1109,11 @@
     var root = document.documentElement, perHome = isPortrait() || root.hasAttribute('data-banner') || root.hasAttribute('data-pbar') ? 1 : 2;   // one row when the column is short: portrait, or the mic banner or the player bar is up
     var sig = agentsSig() + '#' + perHome + '#' + list.map(function (t) { return [t.id, t.label, t.ends, t.agent].join('~'); }).join('|');
     if (!changed('timers', sig)) return;
-    var box = $('timers');
-    clear(box);
+    var box = $('timers'), full = $('timersList');
+    clear(box); clear(full);
     box.hidden = !list.length;
     $('hm').setAttribute('data-timers', String(Math.min(list.length, perHome)));
-    /* Home shows the soonest timers (two, one in portrait) */
+    /* Home shows the soonest timers (two, one in portrait); the rest wait on the Cards page */
     var soon = list.slice().sort(function (a, b) { return num(a.ends, 0) - num(b.ends, 0); });
     if (soon.length) {
       soon.slice(0, perHome).forEach(function (t) { box.appendChild(timerRow(t, false)); });
@@ -1065,7 +1122,9 @@
     $('timersMore').hidden = more <= 0;
     $('hm').setAttribute('data-more', more > 0 ? '1' : '0');
     setText($('timersMore'), more > 0 ? more + (more === 1 ? ' more timer' : ' more timers') : '');
+    soon.forEach(function (t) { full.appendChild(timerRow(t, true)); });
     tickTimers();
+    updateCardsEmpty();
   }
 
   function tickTimers() {
@@ -1082,6 +1141,9 @@
 
   var STATUS_LABEL = { unpaired: 'Set up', pairing: 'Pairing', connecting: 'Connecting', online: 'Online', offline: 'Offline', error: 'Needs attention' };
   function titleCase(s) { return s.replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); }); }
+  /* the core names its two slots a1 and a2; those ids are never shown: a nameless slot reads as its default name */
+  var SLOT_NAMES = { a1: 'Assistant', a2: 'Second assistant' };
+  function slotName(id) { return SLOT_NAMES[id] || titleCase(id); }
 
   /* the two agents at the top of the rail: an avatar (initial, ring in the agent's color, status dot) and the name.
    * Online agents can be tapped to talk. */
@@ -1123,7 +1185,7 @@
       t.appendChild(document.createTextNode('Say '));
       list.forEach(function (a, i) {
         var w = arr(a.wake).map(str).filter(function (s) { return s.trim(); })[0];
-        var phrase = w ? titleCase(w.trim()) : 'Hey ' + (str(a.name) || str(a.id));
+        var phrase = w ? titleCase(w.trim()) : 'Hey ' + (str(a.name) || slotName(str(a.id)));
         if (i > 0) t.appendChild(document.createTextNode(i === list.length - 1 ? ' or ' : ', '));
         t.appendChild(el('b', null, '\u201c' + phrase + '\u201d'));
       });
@@ -2967,13 +3029,14 @@
     }
     var repo = L.enabled ? 'Following ' + (L.repo || 'the repository') + (L.branch ? ' (' + L.branch + ')' : '') : 'Not following the repository';
     var last = L.problem ? LIVE_PROBLEM_TEXT[L.problem] : (L.checked_ms ? 'Checked ' + liveAgo(L.checked_ms) : 'Not checked yet');
-    var note = '', why = '';
+    var note = '', why = '', badSha = '';
     if (L.last_bad) {
       var bd = L.last_bad;
       note = 'Undone: ' + [bd.sha.slice(0, 7), bd.message ? '"' + bd.message + '"' : '', bd.author ? 'by ' + bd.author : ''].filter(Boolean).join(' ');
       why = bd.why;
+      badSha = bd.sha.slice(0, 7);
     }
-    return { run: run, by: by, repo: repo, last: last, note: note, why: why };
+    return { run: run, by: by, repo: repo, last: last, note: note, why: why, sha: L.state === 'factory' ? '' : sha7, badSha: badSha };
   }
   function buildLiveSection() {
     var sec = el('div', 'lv');
@@ -3021,13 +3084,13 @@
     }
     var t = liveTexts(L), now = Date.now();
     function hide(id, h) { var n = $(id); if (n.hidden !== h) n.hidden = h; }
-    setText(sec.querySelector('.lv-t'), t.run);
+    setTextMono(sec.querySelector('.lv-t'), t.run, t.sha);
     var wk = sec.querySelector('.lv-work');
     if (wk.hidden !== (L.state !== 'trying')) wk.hidden = L.state !== 'trying';
     setText($('live-by'), t.by); hide('live-by', !t.by);
     setText($('live-repo'), t.repo);
     setText($('live-last'), t.last);
-    setText($('live-note-t'), t.note); setText($('live-note-why'), t.why);
+    setTextMono($('live-note-t'), t.note, t.badSha); setText($('live-note-why'), t.why);
     hide('live-note-why', !t.why);
     hide('live-note', !t.note && !t.why);
     function off(id, v) { var n = $(id); if (n.disabled !== v) n.disabled = v; }
@@ -3214,7 +3277,7 @@
     two.appendChild(field('Night starts', mkInput({ id: 'set-night-start', type: 'time', value: draft.night.start, on: function (v) { draft.night.start = v; } })));
     two.appendChild(field('Night ends', mkInput({ id: 'set-night-end', type: 'time', value: draft.night.end, on: function (v) { draft.night.end = v; } })));
     body.appendChild(two);
-    body.appendChild(field('Timezone', mkInput({ id: 'set-tz', value: draft.timezone, ph: 'America/Chicago', on: function (v) { draft.timezone = v; } })));
+    body.appendChild(field('Timezone', mkInput({ id: 'set-tz', value: draft.timezone, ph: 'Europe/London', on: function (v) { draft.timezone = v; } })));
 
     updateSettingsLive();
   }
@@ -3223,7 +3286,7 @@
   function agentCalLine(a) {
     var c = a && a.calendar;
     if (!c || typeof c !== 'object') return '';
-    var name = str(a.name).trim() || titleCase(str(a.id));
+    var name = str(a.name).trim() || slotName(str(a.id));
     switch (c.status) {
       case 'ok':
         var n = Math.max(0, Math.round(num(c.count, 0))), up = num(c.updated, 0);
@@ -3241,7 +3304,7 @@
       var id = cards[i].getAttribute('data-agent'), a = agentById(id);
       var lab = cards[i].querySelector('.a-sw-t'), line = cards[i].querySelector('.a-cal-st');
       if (!lab || !line) continue;
-      var name = a && str(a.name).trim() ? str(a.name).trim() : (agentName(id) || titleCase(id));
+      var name = a && str(a.name).trim() ? str(a.name).trim() : (agentName(id) || slotName(id));
       setText(lab, 'Show ' + name + "'s calendar");
       var t = agentCalLine(a);
       if (line.hidden === !!t) line.hidden = !t;
@@ -3310,20 +3373,25 @@
 
   function collectSettings() {
     var d = draft, errs = [];
-    var lat = parseFloat(d.location.lat), lon = parseFloat(d.location.lon);
-    if (!isFinite(lat) || lat < -90 || lat > 90) errs.push('Latitude must be a number from -90 to 90.');
-    if (!isFinite(lon) || lon < -180 || lon > 180) errs.push('Longitude must be a number from -180 to 180.');
+    /* a location may be left unset, or given by name alone (the hub looks it up); coordinates, when given, come in pairs */
+    var latS = String(d.location.lat).trim(), lonS = String(d.location.lon).trim();
+    var lat = latS === '' ? null : parseFloat(latS), lon = lonS === '' ? null : parseFloat(lonS);
+    if ((lat === null) !== (lon === null)) errs.push('Give both latitude and longitude, or leave both empty.');
+    else if (lat !== null) {
+      if (!isFinite(lat) || lat < -90 || lat > 90) errs.push('Latitude must be a number from -90 to 90.');
+      if (!isFinite(lon) || lon < -180 || lon > 180) errs.push('Longitude must be a number from -180 to 180.');
+    }
     var idle = parseInt(d.call_idle_s, 10);
-    if (!isFinite(idle) || idle < 3 || idle > 600) errs.push('Call idle seconds must be between 3 and 600.');
+    if (!isFinite(idle) || idle < 8 || idle > 120) errs.push('Call idle seconds must be between 8 and 120.');
     var mic = parseFloat(d.mic_threshold);
     if (!isFinite(mic) || mic < 0) errs.push('Mic threshold must be 0 or more.');
     if (hhmm(d.night.start) === null || hhmm(d.night.end) === null) errs.push('Night hours need a start and an end time.');
-    if (!str(d.timezone).trim()) errs.push('Timezone is required, for example America/Chicago.');
+    if (!str(d.timezone).trim()) errs.push('Timezone is required, for example Europe/London.');
     if (errs.length) return { errors: errs };
     return {
       settings: {
         agents: d.agents.map(function (a) {
-          var name = a.name.trim() || titleCase(a.id);
+          var name = a.name.trim() || slotName(a.id);
           var wake = a.wake.length ? a.wake : ['hey ' + name.toLowerCase()];
           var pm = a.permissions;
           return { id: a.id, name: name, wake: wake, color: a.color, calendar: a.calendar !== false,
@@ -3807,7 +3875,7 @@
   /* ---- weather */
 
   W.weather = {
-    box: true, ref: [26, 8], go: 3,
+    box: true, ref: [26, 8], go: 4,
     sig: function (sp) { return JSON.stringify([S && S.weather || null, sp.options.detail]); },
     build: function (it) {
       var n = it.el, w = S && S.weather, o = it.spec.options;
@@ -4131,19 +4199,19 @@
         main.addEventListener('click', function (e) {
           if (!wasTap(e)) return;
           if (link && openArticle(link)) return;
-          if (curTheme !== 'night') goTo(2);
+          if (curTheme !== 'night') goTo(3);
         });
       } else {
         meta.appendChild(el('span', 'hl-src', 'News'));
         title.textContent = arr(S && S.settings && S.settings.news_feeds).length ? 'Headlines will appear here once your feeds load.' : 'Add a news feed in Settings to see headlines here.';
         n.classList.add('muted');
-        main.addEventListener('click', function (e) { if (wasTap(e) && curTheme !== 'night') goTo(2); });
+        main.addEventListener('click', function (e) { if (wasTap(e) && curTheme !== 'night') goTo(3); });
       }
       main.appendChild(meta); main.appendChild(title);
       row.appendChild(main);
       var all = el('button', 'hl-all', 'All news');
       all.type = 'button';
-      all.setAttribute('data-go', '2');
+      all.setAttribute('data-go', '3');
       all.appendChild(icon(ICONS.chev));
       row.appendChild(all);
       n.appendChild(row);
@@ -4422,7 +4490,7 @@
   function lastSwipe() { return cbase() - 1 + customs.length; }
   function offset(i, dx) { return 'translate3d(calc(' + (-i * 100) + '% + ' + Math.round(dx) + 'px),0,0)'; }
 
-  /* the pages, then one entry per open view (data-view); the one for the page on screen is current */
+  /* the six pages, then one entry per open view (data-view); the one for the page on screen is current */
   function updateRail() {
     var items = $('railNav').children, pg = $('track').children, i;
     for (i = 0; i < items.length; i++) {
@@ -4565,7 +4633,7 @@
       renderClock();
       refreshAges();
       if (settingsOpen) { updateAgentCalLines(); updateLiveBox(); }
-      if (S) { renderCalendar(); renderDesign(); renderMusic(); }
+      if (S) { renderCalendar(); renderFeed(); renderDesign(); renderMusic(); }
       updateNow();
     }
     tickTimers();
@@ -4589,6 +4657,7 @@
     renderClock();
     renderWeather();
     renderCalendar();
+    renderFeed();
     renderTimers();
     renderStrip();
     renderHint();
@@ -4731,17 +4800,22 @@
     if (!wasTap(e)) return;
     var n = shownHeadline();
     if (n && openArticle(linkOf(n))) return;
-    if (curTheme !== 'night') goTo(2);
+    if (curTheme !== 'night') goTo(3);
   });
   /* tappable regions that are not buttons answer Enter and Space too */
   on('pgHome', 'keydown', function (e) {
     if ((e.key === 'Enter' || e.key === ' ') && e.target && e.target.hasAttribute && e.target.hasAttribute('data-go') && e.target.tagName !== 'BUTTON') { e.preventDefault(); e.target.click(); }
+  });
+  on('feedList', 'click', function (e) {
+    var b = e.target.closest ? e.target.closest('.x') : null;
+    if (b) send({ cmd: 'dismiss', id: b.getAttribute('data-id') });
   });
   function cancelTimer(e) {
     var b = e.target.closest ? e.target.closest('.x') : null;
     if (b) send({ cmd: 'cancel_timer', id: b.getAttribute('data-id') });
   }
   on('timers', 'click', cancelTimer);
+  on('timersList', 'click', cancelTimer);
   on('newsChips', 'click', function (e) {
     var b = e.target.closest ? e.target.closest('.chip') : null;
     if (!b) return;
@@ -4777,6 +4851,8 @@
   /* rotating the tablet changes how many days the week grid shows; the player bar coming or going changes the height the pages have */
   function refit() { if (S) { renderCalendar(); renderTimers(); fitToday(); fitRail(); } }
   window.addEventListener('resize', refit);
+  /* the local fonts swap in after the first layout, and the row counts and the rail were fitted to the fallback ones: fit them again */
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refit);
 
   /* the House page is wired when it is built; its confirmation sheet is here: the verb sends, Cancel and a tap outside do not */
   on('sureYes', 'click', sureGo);

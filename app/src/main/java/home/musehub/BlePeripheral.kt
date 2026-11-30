@@ -80,7 +80,7 @@ class BlePeripheral(
         }
         val le = adapter.bluetoothLeAdvertiser
         if (le == null) {
-            fail("This tablet's Bluetooth cannot advertise. Use Import pairing instead (see README).")
+            fail("This tablet's Bluetooth cannot advertise. Use Import pairing instead (see docs/SETUP.md).")
             return
         }
         // The Muse app reads the GAP name as well as the advertised one.
@@ -200,7 +200,7 @@ class BlePeripheral(
             main.post {
                 fail(
                     if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED)
-                        "This tablet's Bluetooth cannot advertise. Use Import pairing instead (see README)."
+                        "This tablet's Bluetooth cannot advertise. Use Import pairing instead (see docs/SETUP.md)."
                     else "Bluetooth advertising failed (code $errorCode).")
             }
         }

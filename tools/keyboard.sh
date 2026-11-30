@@ -51,12 +51,12 @@ if [ -z "$id" ]; then
   "$ADB" install -r "$apk" 2>&1 | tail -2
   rm -f "$apk"
   id="$(imes | grep "$PKG" | head -1)"
-  [ -n "$id" ] || die "The keyboard was installed but the tablet does not list it. Send me the lines above."
+  [ -n "$id" ] || die "The keyboard was installed but the tablet does not list it. Include the lines above when you report it."
 fi
 
 if use "$id"; then
   echo "Keyboard in use: $id"
   echo "Tap any text box on the tablet and it should come up."
 else
-  die "Found $id but the tablet would not switch to it. Send me the lines above."
+  die "Found $id but the tablet would not switch to it. Include the lines above when you report it."
 fi

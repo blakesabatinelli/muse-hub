@@ -19,8 +19,8 @@ android {
         // work around (microphone services started at boot, Bluetooth runtime
         // permissions).
         targetSdk = 30
-        versionCode = 26
-        versionName = "0.14.0"
+        versionCode = 27
+        versionName = "0.15.0"
         ndk {
             // Fire HD 8 tablets run a 32-bit or a 64-bit userland depending on
             // the generation; ship both.

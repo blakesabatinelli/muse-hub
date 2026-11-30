@@ -24,9 +24,9 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
 {
   "type": "state",
   "call": null,                       // or the object below while a conversation is open
-  // "call": {"agent": "bob", "phase": "connecting|listening|thinking|speaking", "caption": "text Muse is speaking", "since": 1731600000000},
+  // "call": {"agent": "a1", "phase": "connecting|listening|thinking|speaking", "caption": "text Muse is speaking", "since": 1731600000000},
   "agents": [
-    {"id": "bob", "name": "Bob", "wake": ["hey bob"], "color": "#2F6FED",
+    {"id": "a1", "name": "Juniper", "wake": ["hey juniper"], "color": "#0E5A6B",
      "status": "unpaired|pairing|connecting|online|offline|error",
      "detail": "human-readable status line",
      "ble_name": "MuseGadgetA1B2C3",   // name to pick in the Muse app while pairing
@@ -41,24 +41,24 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
                                        // "pending": not set up yet; "main": Muse refused it, the main chat is used
 
   ],
-  "pairing": null,                    // or {"agent": "bob", "ble_name": "MuseGadgetA1B2C3", "ends": 1731600600000, "step": "open|connected|verifying|failed", "detail": ""}
+  "pairing": null,                    // or {"agent": "a1", "ble_name": "MuseGadgetA1B2C3", "ends": 1731600600000, "step": "open|connected|verifying|failed", "detail": ""}
   "feed": [                           // newest first, at most 30
-    {"id": "c1", "agent": "bob", "kind": "card|announce|reply|timer|handoff", "title": "Dinner plan", "text": "Tacos at 6:30.", "ts": 1731600000000, "expires": null,
+    {"id": "c1", "agent": "a1", "kind": "card|announce|reply|timer|handoff", "title": "Dinner plan", "text": "Tacos at 6:30.", "ts": 1731600000000, "expires": null,
      "buttons": [{"id": "yes", "label": "Yes"}],      // optional, cards only, at most 3. Absent or [] = none
      "answered": null,                                // id of the button that was tapped; buttons are single use
      "checklist": [{"id": "i1", "text": "Eggs", "checked": false}],   // optional, cards only, at most 12
-     "from": "pepper"}                                // kind "handoff" only: the agent that left it. "agent" is whose lane it sits in
+     "from": "a2"}                                // kind "handoff" only: the agent that left it. "agent" is whose lane it sits in
   ],
   "views": [                          // at most one per agent; see "Agent views"
-    {"id": "v1", "agent": "bob", "title": "Weeknight tacos", "ts": 1731600000000, "expires": 1731614400000,
+    {"id": "v1", "agent": "a1", "title": "Weeknight tacos", "ts": 1731600000000, "expires": 1731614400000,
      "blocks": [{"id": "b1", "type": "steps", "items": [{"text": "Brown the beef", "timer_minutes": 8}], "current": 0}]}
   ],
   "tiles": [                          // standing Home tiles the agents keep current; at most 2 per agent
-    {"agent": "bob", "slot": 1, "title": "Commute", "value": "24 min", "detail": "I-35 is clear",
+    {"agent": "a1", "slot": 1, "title": "Commute", "value": "24 min", "detail": "Roads are clear",
      "updated": 1731600000000, "refresh_minutes": 30}     // refresh_minutes 0 = the agent updates it when it likes
   ],
   "design": null,                     // the house design an agent made, or null for the stock look; see "The house design"
-  "design_history": [{"id": "d0", "name": "Rainy evening", "by": "pepper", "ts": 1731600000000}],   // earlier designs, newest first, at most 10
+  "design_history": [{"id": "d0", "name": "Rainy evening", "by": "a2", "ts": 1731600000000}],   // earlier designs, newest first, at most 10
   "music": {"access": true,           // the hub may control music apps (notification access granted)
             "installed": true,        // Apple Music is installed on the tablet
             "app": "Apple Music", "package": "com.apple.android.music",   // the app now holding the music, "" when none
@@ -68,22 +68,22 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
             "volume": 40,             // the tablet's media volume, 0 to 100 (the agents' voices use it too)
             "art_id": "a1b2"},        // names the album art last sent in a music_art message; "" = no art
   "prompt": null,                     // or an agent asking to talk; see "An agent starts the conversation"
-  // "prompt": {"id": "p1", "agent": "bob", "reason": "Dinner is in 20 minutes. Want me to preheat?", "mode": "ask|open", "ends": 1731600030000},
-  "timers": [{"id": "t1", "label": "Pasta", "ends": 1731600480000, "agent": "pepper"}],
+  // "prompt": {"id": "p1", "agent": "a1", "reason": "Dinner is in 20 minutes. Want me to preheat?", "mode": "ask|open", "ends": 1731600030000},
+  "timers": [{"id": "t1", "label": "Pasta", "ends": 1731600480000, "agent": "a2"}],
   "weather": null,                    // or:
-  // {"location": "Austin, TX", "unit": "F", "temp": 72, "code": 3, "is_day": true, "summary": "Overcast", "high": 80, "low": 61,
+  // {"location": "London", "unit": "F", "temp": 72, "code": 3, "is_day": true, "summary": "Overcast", "high": 80, "low": 61,
   //  "hourly": [{"ts": 1731603600000, "temp": 74, "code": 2}],            // next 8 hours
   //  "daily": [{"ts": 1731650400000, "high": 79, "low": 60, "code": 61}], // next 5 days
   //  "sunrise": 1731589200000, "sunset": 1731627000000,   // today's, or null when unknown
   //  "updated": 1731600000000}
   "calendar": {"events": [{"title": "Football", "start": 1731625200000, "end": 1731632400000, "all_day": false,
-                           "calendar": "Family", "location": "", "color": "#7986CB"}],
+                           "calendar": "Home", "location": "", "color": "#7986CB"}],
                // events: everything from today 00:00 local through the next 7 days, sorted by start,
                // INCLUDING events earlier today that have already ended (the week grid shows them;
                // "next up" lists must skip them). color is the calendar's color.
-               "calendars": [{"id": "ics:Family", "name": "Family", "color": "#7986CB", "source": "ics|agent", "account": ""}],
-               // source "agent": events an agent supplied from its owner's calendar; name is e.g. "Bob's calendar",
-               // color is the agent's color, id is "agent:bob"
+               "calendars": [{"id": "ics:Home", "name": "Home", "color": "#7986CB", "source": "ics|agent", "account": ""}],
+               // source "agent": events an agent supplied from its owner's calendar; name is e.g. "Juniper's calendar",
+               // color is the agent's color, id is "agent:a1"
                // the calendars currently shown, for a legend
                "updated": 1731600000000, "error": null},
   "news": {"items": [{"title": "Headline", "source": "NPR", "link": "https://...", "ts": 1731600000000, "category": "General"}],
@@ -94,14 +94,20 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
            "updated": 1731600000000, "error": null},
   "mic": {"ok": true, "wake_ready": true, "detail": ""},
   "settings": {
-    "agents": [{"id": "bob", "name": "Bob", "wake": ["hey bob"], "color": "#2F6FED", "calendar": true,
+    "agents": [{"id": "a1", "name": "Juniper", "wake": ["hey juniper"], "color": "#0E5A6B", "calendar": true,
                 "permissions": {"screen": true, "views": true, "settings": true, "handoff": true, "design": true,
-                                "music": true, "speak_first": "ask"}},        // "off" | "ask" | "open"; see "What an agent may do"
-               {"id": "pepper", "name": "Pepper", "wake": ["hey pepper"], "color": "#E5484D", "calendar": true,
-                "permissions": {"screen": true, "views": true, "settings": true, "handoff": true, "speak_first": "ask"}}],
-    "location": {"name": "Austin, TX", "lat": 30.2672, "lon": -97.7431},
+                                "music": true, "house": true, "camera": false,
+                                "speak_first": "ask"}},        // "off" | "ask" | "open"; see "What an agent may do"
+               {"id": "a2", "name": "Sage", "wake": ["hey sage"], "color": "#B4532A", "calendar": true,
+                "permissions": {"screen": true, "views": true, "settings": true, "handoff": true, "design": true,
+                                "music": true, "house": true, "camera": false, "speak_first": "ask"}}],
+    // The default names are "Assistant" and "Second assistant" with the phrases "hey assistant" and
+    // "hey second assistant". An agent's name is at most 24 characters; it has up to 4 wake phrases.
+    "location": {"name": "London", "lat": 51.5072, "lon": -0.1276},
+                                      // no location set: {"name": "", "lat": null, "lon": null} (and "weather" is null).
+                                      // A name with null lat and lon is a place the core still has to look up.
     "unit": "F",
-    "calendars": [{"name": "Family", "url": "https://.../basic.ics"}],
+    "calendars": [{"name": "Home", "url": "https://.../basic.ics"}],
     "news_feeds": [{"url": "https://feeds.npr.org/1001/rss.xml", "category": "General"}],   // up to 20
     "calendar_sync": "three_daily",   // how often the hub asks the agents for calendars: "hourly" | "three_daily"
                                       // (7:00, 12:00, 17:00) | "daily" (7:00) | "manual" (only on Refresh).
@@ -114,9 +120,9 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
     "voice_gain": 70,                 // percent, 30 to 100: level of the agents' voices before the tablet's volume
     "theme": "auto",                  // "auto" | "light" | "dark"
     "night": {"start": "22:00", "end": "06:00"},
-    "timezone": "America/Chicago"
+    "timezone": "Europe/London"      // the tablet's own zone is used until one is saved; "UTC" is the last resort
   },
-  "version": "0.1.0"
+  "version": "0.15.0"
 }
 ```
 
@@ -130,8 +136,8 @@ local time.
 ### `toast`
 
 ```jsonc
-{"type": "toast", "text": "Bob is offline", "level": "info|error",
- "agent": "bob",                                         // optional: the agent that caused it (tint in its color)
+{"type": "toast", "text": "Juniper is offline", "level": "info|error",
+ "agent": "a1",                                         // optional: the agent that caused it (tint in its color)
  "action": {"label": "Undo", "cmd": {"cmd": "undo_settings", "token": "u1"}}}   // optional: one button; tapping
                                                          // it sends `cmd` to the core as is. Toasts with an action
                                                          // stay up for 10 seconds.
@@ -155,16 +161,16 @@ An agent asked the screen to change (`hub.screen.show`, or a new view).
 ```jsonc
 {"type": "navigate", "page": "home|calendar|cards|news|weather|music|view|custom",
  "id": "p1",          // page "custom": which page of state.design.pages
- "agent": "bob",      // page "view": whose view to show
- "by": "bob"}         // the agent that asked
+ "agent": "a1",      // page "view": whose view to show
+ "by": "a1"}         // the agent that asked
 ```
 
-The UI obeys at once, and shows a short note in the agent's color ("Bob opened
+The UI obeys at once, and shows a short note in the agent's color ("Juniper opened
 News"), unless someone is using the screen: the Settings sheet or a pairing
 panel is open, or the screen was touched in the last 10 seconds. Then it does
-not move; it shows a toast instead ("Bob wants to show News") with a "Show"
-button that performs the navigation locally. A `navigate` counts as activity
-for the night view: the hub leaves the dim clock as it does on a touch. During
+not move; it shows a toast instead ("Juniper wants to show News") with a "Show"
+button that performs the navigation locally. A `navigate` counts as activity,
+like a touch, for the return to Home after 90 seconds without one. During
 a conversation the page still changes underneath; the conversation overlay
 shrinks to a bar for a `view` page (see "Agent views").
 
@@ -181,7 +187,7 @@ Every command is `{"cmd": "...", ...}`.
 | `pair_start` | `agent` | open Bluetooth pairing for that agent |
 | `pair_cancel` | | close pairing |
 | `unpair` | `agent` | forget that agent's pairing |
-| `import_pairing` | `agent` | adopt pairing files pushed over adb |
+| `import_pairing` | `agent` | adopt pairing files pushed over adb into `import/a1` or `import/a2` (the folder names of the earlier slot ids are still read); for a tablet whose Bluetooth cannot advertise |
 | `set_token` | `agent`, `token` | save that agent's SDK token (`mgst_...`) |
 | `save_settings` | `settings` | replace settings (same shape as `state.settings`) |
 | `dismiss` | `id` | remove a feed item |
@@ -200,6 +206,10 @@ Every command is `{"cmd": "...", ...}`.
 | `design_undo` | `token` | undo the design change that toast announced (sent by the toast's Undo button) |
 | `design_stock` | | go back to the stock look and layout |
 | `design_restore` | `id` | make an entry of `state.design_history` the house design again |
+| `house` | `agent`, `id`, `action`, `level` | a tap on the House page; see "Taps" |
+| `house_seen` | | the House page was opened; see "Taps" |
+| `house_setup` | `agent` | ask that agent to fill in the House page; see "The House page" |
+| `live` | `action` | live updates: `check`, `enable`, `disable`, `previous`, `factory`; see "Live updates" |
 
 ## Kotlin <-> Python (`hubcore.api`)
 
@@ -296,9 +306,10 @@ links", for calendars that are not connected to an assistant.
 ## What an agent may do
 
 Agents act on the hub only through the commands in `hubcore/commands.py`.
-Four groups of them are switched per agent in Settings, under the agent's
-card, bound to `settings.agents[].permissions` (draft fields, saved with
-`save_settings`):
+Eight groups of them, and the way an agent may start a conversation, are
+switched per agent in Settings, under the agent's card, bound to
+`settings.agents[].permissions` (draft fields, saved with `save_settings`).
+Everything is on by default except `camera`:
 
 | key | switch label | covers |
 |---|---|---|
@@ -308,6 +319,8 @@ card, bound to `settings.agents[].permissions` (draft fields, saved with
 | `handoff` | Leave cards for the other assistant | `hub.handoff` |
 | `design` | Redesign the hub's look and layout | `hub.design.set`, `hub.design.reset` |
 | `music` | Play and control music | `hub.music.play`, `hub.music.control`, `hub.music.volume` |
+| `house` | Control the house | `hub.house.set`, `hub.house.update`, `hub.house.clear`, and taps on the House page (see "The house") |
+| `camera` | Use the camera | `hub.camera.look`. Off by default (see "The camera") |
 | `speak_first` | Start a conversation | `hub.conversation.request`. Three choices: `off` "Never", `ask` "Ask on screen first" (default), `open` "Open the microphone after a short warning" |
 
 A refused command returns an error the agent can read. Nothing an agent can
@@ -354,7 +367,7 @@ readable: hands-busy cooking is the point.
 | `view` | `button` | `id` (view), `block`, `button` | the agent is told |
 | `view` | `check` | `id`, `block`, `item`, `checked` | updates the checklist; the agent is told |
 | `view` | `step` | `id`, `block`, `current` | moves the step; handled on the hub, the agent is not told |
-| `view` | `step_timer` | `id`, `block`, `item` (step index) | starts a kitchen timer of that step's `timer_minutes`; handled on the hub |
+| `view` | `step_timer` | `id`, `block`, `item` (step index) | starts a timer of that step's `timer_minutes`; handled on the hub |
 
 The core applies the change and sends a new `state`; the UI may draw the
 change at once but must accept the state as the truth. Each message to an
@@ -375,10 +388,10 @@ removed on screen (`clear_tile`). Tiles survive a restart.
 `hub.conversation.request` puts `state.prompt` on screen with the `"ask"`
 chime:
 
-- `mode: "ask"`: "Bob has a question" with the reason and two buttons, Talk
+- `mode: "ask"`: "Juniper has a question" with the reason and two buttons, Talk
   and Not now. Nothing listens until someone taps Talk (or says the wake
   phrase). It goes away at `ends` (30 seconds).
-- `mode: "open"`: "Bob is about to speak" with the reason, a countdown to
+- `mode: "open"`: "Juniper is about to speak" with the reason, a countdown to
   `ends` (5 seconds) and a Cancel button. Unless cancelled, the core opens the
   conversation itself at `ends`. `prompt_answer` with `accept: true` starts it
   early.
@@ -400,7 +413,7 @@ before that change.
 ## Handoff between the agents
 
 `hub.handoff` leaves a card of kind `handoff` in the other agent's lane (its
-`agent` is the receiver, `from` the sender; draw "From Bob" in the sender's
+`agent` is the receiver, `from` the sender; draw "From Juniper" in the sender's
 color) and tells the receiving agent in its hub chat. That is the whole
 mechanism: no call transfer.
 
@@ -428,7 +441,7 @@ judging them. An agent never supplies markup, styles, images or script.
 
 ```jsonc
 "design": {
-  "id": "d1", "by": "pepper", "name": "Rainy evening", "note": "It is pouring, so everything went blue.", "ts": 1731600000000,
+  "id": "d1", "by": "a2", "name": "Rainy evening", "note": "It is pouring, so everything went blue.", "ts": 1731600000000,
   "look": {                          // or null: stock look, only the layout is designed
     "base": "dark",                  // "light" | "dark": which stock palette fills in what vars does not set.
                                      // null: the design sets no colors, the hub's own theme logic applies
@@ -487,7 +500,7 @@ fit is cut cleanly with "n more", nothing overflows or overlaps.
 | `weather` | `detail`: `now`, `hours`, `days` | current conditions; plus the next hours or days |
 | `today` | | today's remaining events ("next up") |
 | `week` | | the week grid |
-| `cards` | `agent`: `""`, `bob`, `pepper` | agent cards, interactive as on the Cards page |
+| `cards` | `agent`: `""`, `a1`, `a2` | agent cards, interactive as on the Cards page |
 | `timers` | | running timers with cancel |
 | `tiles` | | the agents' Home tiles |
 | `headline` | | the lead story, tappable |
@@ -509,10 +522,10 @@ unchanged.
 
 ### Who is in charge
 
-Every design change arrives with a toast in the agent's color, "Pepper
+Every design change arrives with a toast in the agent's color, "Sage
 redesigned the hub: Rainy evening." plus the agent's note, with an Undo
 button (`design_undo`). Home shows a quiet attribution line, "Rainy evening,
-by Pepper". Settings has a "Design" section at the top:
+by Sage". Settings has a "Design" section at the top:
 
 - the current design's name, who made it and its note, or "Stock look";
 - "Use the stock look" (`design_stock`), disabled when already stock;
@@ -521,24 +534,29 @@ by Pepper". Settings has a "Design" section at the top:
 
 These act at once; they are not part of the settings draft. The permission
 switch "Redesign the hub's look and layout" sits with the other switches.
-When the family takes an agent's design down three times in a day, the core
+When people at the hub take an agent's design down three times in a day, the core
 pauses that agent's design rights until the next day.
 
 ## Music
 
-The hub does not play music. It is a remote for a music app installed on the
-tablet, Apple Music first, which plays with its own sign-in; the hub shows
-what is on and starts, pauses and skips it through Android's media session.
-That needs "notification access" granted to the hub once (the system's name
-for the right to control other apps' media; the hub reads no notifications).
+The hub has two music sources and reports either one in the same
+`state.music` shape.
 
-There is a second source for tablets that cannot install the app: Apple
-Music's web player, kept in a web view of its own by the native shell
-(`WebMusic.kt`). The shell decides which source is in use and reports either
-one in the same `state.music` shape, with `package` `"web"` and `access` and
-`installed` both true. `open` then shows the web player full screen with a
-"Back to the hub" bar, for signing in and browsing; everything else on this
-page works the same. The UI needs to know nothing about which source it is.
+- **The web player** is Apple Music's web page (music.apple.com), kept in a
+  web view of its own by the native shell (`WebMusic.kt`). It plays with the
+  household's own Apple sign-in. It is the source in use unless a music app
+  on the tablet is playing something right now. It reports `package` `"web"`
+  with `access` and `installed` both true, and `open` shows the page full
+  screen with a "Back to the hub" bar, for signing in and browsing.
+- **A music app on the tablet**, Apple Music first (any app with a media
+  session works as a remote). The hub shows what is on and starts, pauses and
+  skips it through Android's media session. That needs "notification access"
+  granted to the hub once (the system's name for the right to control other
+  apps' media; the hub reads no notifications). `tools/fire-setup.sh` and
+  `./build.sh --install` grant it over adb; the Music page has a button for
+  it.
+
+The UI needs to know nothing about which source is in use.
 
 The UI has a Music page, in the rail under Weather, and a slim player bar
 docked at the bottom of every page while a track is loaded.
@@ -548,7 +566,7 @@ Music page, by `state.music`:
 - `access` false: explain in one line that the hub needs permission to control
   music apps, with a button "Allow music control" (`music` action `access`).
 - `access` true, `installed` false, no `package`: "Apple Music is not on this
-  tablet yet", one line on installing it (from apple.com, see the README).
+  tablet yet", one line on installing it (see docs/SETUP.md, "Music").
 - `access` true and nothing loaded (`title` empty): a search field "Play
   something" (`music` action `search`) and a button "Open Apple Music"
   (action `open`), for signing in or browsing.
@@ -621,11 +639,11 @@ the core does that. The page name for `ui_state` and `navigate` is `music`.
 ## The house (smart home through Muse Home Link)
 
 The hub does not talk to smart home devices or to the Home Link. A Muse agent
-does, through its own Home Link; the hub is where the family sees the house
+does, through its own Home Link; the hub is where people at home see the house
 and taps it. An agent tells the hub what there is, the hub shows it, a tap is
 passed to the agent, the agent acts and reports the new state. Voice needs
-nothing from the hub: "Hey Bob, turn off the porch light" already works if
-Bob has a Home Link.
+nothing from the hub: "Hey Juniper, turn off the porch light" already works if
+Juniper has a Home Link.
 
 Per-agent permission `house` (default on).
 
@@ -662,7 +680,7 @@ state.house = {
   devices: [{agent, id, name, room, kind, state, value, level|null, can: [...],
              updated_ms, pending: null | {action, level|null, since_ms}, failed: bool}],
   scenes:  [{agent, id, name, pending: null | {since_ms}, failed: bool}],
-  agents:  ["bob", ...]        // agents that have listed anything, in settings order
+  agents:  ["a1", ...]        // agents that have listed anything, in settings order
 }
 ```
 
@@ -694,7 +712,7 @@ device whose kind is `lock` or whose name contains "garage" (compared without
 case). Every tap costs the agent a turn, like any other hub note.
 
 Taps are not sent while a conversation is running or while that agent is not
-connected: the command is refused with a toast ("Bob is not connected") and
+connected: the command is refused with a toast ("Juniper is not connected") and
 nothing is marked pending.
 
 ### The House page
@@ -708,7 +726,7 @@ conversation is running).
 In the rail and pager after Music, shown while `state.house.devices`,
 `state.house.scenes` or `state.house.setup` has anything. With nothing listed
 the page explains itself in one line and offers one button per agent in
-`setup`, "Ask Bob to set it up"; with something listed the same buttons sit
+`setup`, "Ask Juniper to set it up"; with something listed the same buttons sit
 under the devices for the agents that have not listed anything. Page name for `ui_state` and `navigate`:
 `house`. Scenes are a row of large buttons on top; devices are grouped by
 room (devices without a room under "Other"), each a tile with its name, state
@@ -748,11 +766,11 @@ state.camera = null | {agent, why, since_ms}
 
 set from the moment the shot is asked for until 4 seconds after it was taken.
 While it is set, the UI shows, above everything including the night view and a
-conversation, a pill "Bob is looking through the camera" with the `why` line
+conversation, a pill "Juniper is looking through the camera" with the `why` line
 under it when there is one, in the agent's color. It cannot be dismissed. Each
-look also adds a line to the feed (kind `camera`, from that agent, text "Bob
-looked through the camera" plus the why), which stays for 24 hours so the
-family can see when it happened.
+look also adds a line to the feed (kind `camera`, from that agent, text "Juniper
+looked through the camera" plus the why), which stays for 24 hours so
+everyone in the room can see when it happened.
 
 Native: `cameraShot(facing) -> bytes` (blocking, called off the event loop;
 empty when it failed) and `cameraProblem() -> str` saying why the last shot

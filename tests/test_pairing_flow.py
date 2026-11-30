@@ -52,7 +52,7 @@ def test_the_muse_app_can_pair_an_agent_over_the_native_transport(tmp_path, nati
     from hubcore import pairing_flow
     from musegadget.pairing import PairingSession
 
-    directory = tmp_path / "agents" / "bob"
+    directory = tmp_path / "agents" / "a1"
     config.save_json(config.IDENTITY_FILE, {"mac": APP["mac"]}, directory)
     scalar = int(APP["device_private_scalar_hex"], 16)
     monkeypatch.setattr(pairing_flow, "SDK_VERSION", APP["firmware_version"])
@@ -90,7 +90,7 @@ def test_the_muse_app_can_pair_an_agent_over_the_native_transport(tmp_path, nati
     status("pairing_confirmed")
     phone.write(mobile.seal({
         "action": "provision_v2", "ssid": "HomeNet", "password": "", "access_token": "device-access",
-        "refresh_token": "device-refresh", "token_type": "device", "username": "blake",
+        "refresh_token": "device-refresh", "token_type": "device", "username": "sam",
         "api_url": "", "api_url_v2": "https://api.example", "noise_host": "noise.example"}))
     status("auth_ok")
     deadline = time.monotonic() + 3
@@ -135,7 +135,7 @@ def test_the_window_expires_and_closes_bluetooth(tmp_path, native):
 
 
 def test_import_adopts_files_from_another_machine(tmp_path):
-    source, target = tmp_path / "import" / "bob", tmp_path / "agents" / "bob"
+    source, target = tmp_path / "import" / "a1", tmp_path / "agents" / "a1"
     assert "identity.json" in import_pairing(source, target)
     config.save_json(config.IDENTITY_FILE, {"mac": "02:00:00:00:00:07"}, source)
     config.save_json(config.PAIRING_FILE, {"access_token": "a"}, source)

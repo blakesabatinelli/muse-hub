@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 
+from hubcore import settings as settings_store
 from hubcore import views
 
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
@@ -234,7 +235,7 @@ def layout(raw, now_ms: int, need_clock: bool = False) -> list[dict]:
             category = entry.get("category")
             options["category"] = category if category in ("General", "Tech", "Business", "Entertainment") else ""
         elif kind == "cards":
-            options["agent"] = entry["agent"] if entry.get("agent") in ("bob", "pepper") else ""
+            options["agent"] = entry["agent"] if entry.get("agent") in settings_store.AGENT_IDS else ""
         elif kind == "clock":
             options["seconds"] = entry.get("seconds") is True
         elif kind == "note":

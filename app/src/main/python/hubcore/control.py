@@ -67,7 +67,7 @@ DESIGNS_FILE = "designs.json"
 DESIGN_HISTORY = 10
 DESIGNS_PER_HOUR = 4
 DESIGNS_PER_DAY = 12
-DESIGN_REVERTS = 3              # this many reverts by the family in a day pauses an agent's design rights
+DESIGN_REVERTS = 3              # this many reverts by people at the hub in a day pauses an agent's design rights
 _HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 SWITCHES = {"screen": "Change what is on screen", "views": "Show its own views and Home tiles",
@@ -556,7 +556,7 @@ class AgentControl:
         if "location" in params:
             name = views.line(params["location"], 60)
             if not name:
-                raise ValueError("location must be a place name such as Austin, TX")
+                raise ValueError("location must be a place name such as Springfield, IL")
             raw["location"] = {**raw["location"], "name": name}
             did.append(f"set the location to {name}")
         if "add_news_feed" in params:
@@ -617,7 +617,7 @@ class AgentControl:
         return {"theme": s["theme"], "unit": s["unit"], "night_start": s["night"]["start"],
                 "night_end": s["night"]["end"], "voice_level": s["voice_gain"],
                 "wake_sensitivity": s["wake_sensitivity"], "conversation_timeout": s["call_idle_s"],
-                "location": s["location"]["name"],
+                "location": s["location"]["name"] or "not set",
                 "news_feeds": [{"name": names.get(feed["url"], ""), "url": feed["url"]} for feed in s["news_feeds"]],
                 "calendar_sync": s["calendar_sync"],
                 "show_my_calendar": self._agent_spec(agent_id)["calendar"]}
@@ -803,7 +803,7 @@ class AgentControl:
         def run() -> dict:
             self._permit(agent_id, "design")
             if self._design_paused(agent_id):
-                raise Refused(f"The family undid {DESIGN_REVERTS} of your designs today. Your design changes "
+                raise Refused(f"People at the hub undid {DESIGN_REVERTS} of your designs today. Your design changes "
                               "are paused until tomorrow. Do not ask about it; just leave the look alone.")
             if not self._rate(("design-day", agent_id), DESIGNS_PER_DAY, 86400, spend=False) \
                     or not self._rate(("design", agent_id), DESIGNS_PER_HOUR, 3600):
@@ -882,10 +882,11 @@ class AgentControl:
     def _design_for_agent(self, agent_id: str) -> dict:
         current = self.design
         out: dict = {"current": "stock look", "paused_for_you": self._design_paused(agent_id),
-                     "undone_by_the_family_today": len(self._design_reverts.get(agent_id, []))}
+                     "undone_by_people_today": len(self._design_reverts.get(agent_id, []))}
         if current is not None:
             out.update({
-                "current": current["name"], "by": "you" if current["by"] == agent_id else self._name(current["by"]),
+                "current": current["name"], "by": ("you" if current["by"] == agent_id else
+                       self._name(current["by"]) if current["by"] in self.agents else "someone else"),
                 "theme": current.get("theme") or "the hub's own", "layout": current.get("layout") or "classic",
                 "pages": [entry["title"] for entry in current.get("pages") or []],
             })
@@ -990,7 +991,7 @@ class AgentControl:
         return {"devices": devices, "scenes": scenes, "agents": listed, "setup": setup}
 
     def _house_setup(self, agent_id) -> None:
-        """Someone tapped "Ask Bob to set it up" on the House page."""
+        """Someone tapped "Ask <name> to set it up" on the House page."""
         agent = self.agents.get(agent_id) if isinstance(agent_id, str) else None
         if agent is None or not self._agent_spec(agent.id)["permissions"]["house"]:
             return
@@ -1008,7 +1009,7 @@ class AgentControl:
         self._spawn(self._ask_setup(agent, session, name, (
             "Kitchen hub: someone tapped \"set up the house\" on the hub's House page. Find out what your Muse "
             "Home Link can reach on this network, then call hub.house.set with the devices and scenes worth "
-            "having on the family's page (see the device guide). If you have no Home Link or it reaches nothing, "
+            "having on the hub's House page (see the device guide). If you have no Home Link or it reaches nothing, "
             "call hub.card.show to say so in one or two sentences.")))
 
     def _house_ui(self, message: dict) -> None:
@@ -1241,16 +1242,19 @@ class AgentControl:
         prompt, self.prompt = self.prompt, None
         if prompt is not None and prompt["agent"] != agent_id:
             self._note(prompt["agent"], ("prompt",), "Your request to talk was dropped: someone started "
-                       "talking to the other assistant instead.")
+                       f"talking to {self._name(agent_id)} instead.")
 
     # -- Handoff ------------------------------------------------------------------
 
     def handoff(self, agent_id: str, title: str, text: str) -> dict:
         def run() -> dict:
             self._permit(agent_id, "handoff")
+            other, sender = self._other(agent_id), self._name(agent_id)
+            if not self.agents[other].paired:
+                raise Refused("There is no other assistant paired with this hub, so there is nobody to hand "
+                              "this to. Tell the person, or leave a card for them with hub.card.show.")
             if not self._rate(("handoff", agent_id), HANDOFFS_PER_HOUR, 3600):
                 raise Refused("Too many handoffs in the last hour.")
-            other, sender = self._other(agent_id), self._name(agent_id)
             card_id = self._add_feed(other, "handoff", title, text, HANDOFF_MINUTES, extra={"from": agent_id})
             self._note(other, ("handoff", card_id), (
                 f"Handoff from {sender}, the other assistant on this hub, now a card on your side of the "
@@ -1266,6 +1270,7 @@ class AgentControl:
 
     def _control_status(self, agent_id: str) -> dict:
         agent = self.agents[agent_id]
+        other = self._other(agent_id)
         screen = dict(self.screen)
         if screen["page"] == "view" and screen["agent"]:
             screen["view_of"] = "you" if screen["agent"] == agent_id else self._name(screen["agent"])
@@ -1281,6 +1286,7 @@ class AgentControl:
             "your_view": {"title": view["title"], "state": views.summary(view["blocks"])} if view else None,
             "your_tiles": [{"slot": tile["slot"], "title": tile["title"], "value": tile["value"]}
                            for tile in agent.tiles.values()],
+            "other_assistant": (self._name(other) if self.agents[other].paired else None),
             "cards_left_for_you": [{"from": self._name(item["from"]), "title": item["title"], "text": item["text"]}
                                    for item in self.feed if item["kind"] == "handoff" and item["agent"] == agent_id],
             "your_calendar_last_sent_minutes_ago": (

@@ -12,3 +12,10 @@ taken from the same repository's android/musegadgetstest sample.
 
 The wake word model downloaded by build.sh (vosk-model-small-en-us-0.15) is
 from the Vosk project, https://alphacephei.com/vosk/models, Apache 2.0.
+
+The UI uses two typefaces, shipped as latin-subset woff2 files in
+app/src/main/assets/ui/fonts/ (each with its license text beside it):
+Inter, Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter),
+and JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono). Both are licensed under the SIL
+Open Font License, Version 1.1.

@@ -39,7 +39,7 @@ class Actions:
 
 
 def test_the_hub_registers_only_its_own_commands_under_muse_rules():
-    executor = HubExecutor(Actions(), "bob")
+    executor = HubExecutor(Actions(), "a1")
     specs = executor.specs(node_id="homelink-000001", display_name="Kitchen Hub (Bob)", version="0.1.0",
                            model_id=MODEL_ID, model_name=MODEL_NAME, guide=GUIDE)
     assert set(specs) == set(SPECS)
@@ -57,10 +57,10 @@ def test_the_hub_registers_only_its_own_commands_under_muse_rules():
 
 def test_commands_validate_and_reach_the_hub():
     actions = Actions()
-    run = HubExecutor(actions, "pepper").run
+    run = HubExecutor(actions, "a2").run
     assert run("hub.card.show", {"title": " Dinner  plan ", "text": "Tacos\nat 6:30"}) == {
         "ok": True, "payload": {"card_id": "c1"}}
-    assert actions.log[-1] == ("card", ("pepper", "card", "Dinner plan", "Tacos\nat 6:30", 240))
+    assert actions.log[-1] == ("card", ("a2", "card", "Dinner plan", "Tacos\nat 6:30", 240))
     assert run("hub.timer.set", {"minutes": 8, "label": "Pasta"})["payload"] == {"timer_id": "t1", "label": "Pasta"}
     assert run("hub.timer.set", {"minutes": 0.5})["payload"]["label"] == "Timer"
     assert run("hub.announce", {"text": "Dinner is ready"})["ok"]
@@ -81,7 +81,7 @@ def test_commands_validate_and_reach_the_hub():
 ])
 def test_bad_or_foreign_commands_are_refused(command, params):
     actions = Actions()
-    result = HubExecutor(actions, "bob").run(command, params)
+    result = HubExecutor(actions, "a1").run(command, params)
     assert result["ok"] is False and result["error"] and not actions.log
 
 
@@ -95,25 +95,25 @@ def test_the_guide_and_registration_fit_muse_limits_with_every_command():
 
 def test_the_new_commands_validate_before_they_reach_the_hub():
     actions = Actions()
-    run = HubExecutor(actions, "bob").run
+    run = HubExecutor(actions, "a1").run
     assert run("hub.card.show", {"title": "Dinner?", "text": "Tacos tonight?", "buttons": ["Yes", "No", "Yes"],
                                  "checklist": '["Eggs", {"text": "Milk", "checked": true}]'})["ok"]
-    assert actions.log[-1] == ("card", ("bob", "card", "Dinner?", "Tacos tonight?", 240), {
+    assert actions.log[-1] == ("card", ("a1", "card", "Dinner?", "Tacos tonight?", 240), {
         "buttons": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}, {"id": "yes_2", "label": "Yes"}],
         "checklist": [{"id": "i1", "text": "Eggs", "checked": False}, {"id": "i2", "text": "Milk", "checked": True}]})
-    assert run("hub.screen.show", {"page": " News "})["ok"] and actions.log[-1] == ("screen_show", ("bob", "news", None))
-    assert run("hub.screen.show", {"headline": 3})["ok"] and actions.log[-1] == ("screen_show", ("bob", None, 3))
+    assert run("hub.screen.show", {"page": " News "})["ok"] and actions.log[-1] == ("screen_show", ("a1", "news", None))
+    assert run("hub.screen.show", {"headline": 3})["ok"] and actions.log[-1] == ("screen_show", ("a1", None, 3))
     assert run("hub.view.show", {"title": "Tacos", "blocks": [{"type": "text", "text": "x"}]})["ok"]
-    assert actions.log[-1] == ("view_show", ("bob", "Tacos", [{"type": "text", "text": "x"}], 240, True))
+    assert actions.log[-1] == ("view_show", ("a1", "Tacos", [{"type": "text", "text": "x"}], 240, True))
     assert run("hub.tile.set", {"title": "Commute", "value": 24, "refresh_minutes": 30})["ok"]
-    assert actions.log[-1] == ("tile_set", ("bob", 1, "Commute", "24", "", 30))
-    assert run("hub.tile.clear", {})["ok"] and actions.log[-1] == ("tile_clear", ("bob", None))
+    assert actions.log[-1] == ("tile_set", ("a1", 1, "Commute", "24", "", 30))
+    assert run("hub.tile.clear", {})["ok"] and actions.log[-1] == ("tile_clear", ("a1", None))
     assert run("hub.settings.set", {"theme": "dark", "voice_level": None, "pairing": "x", "agents": []})["ok"]
-    assert actions.log[-1] == ("settings_set", ("bob", {"theme": "dark"}))       # only the allow-list gets through
+    assert actions.log[-1] == ("settings_set", ("a1", {"theme": "dark"}))       # only the allow-list gets through
     assert run("hub.conversation.request", {"reason": " Dinner  in 20 "})["ok"]
-    assert actions.log[-1] == ("conversation_request", ("bob", "Dinner in 20"))
-    assert run("hub.handoff", {"title": "For Jinna", "text": "Pick up Emelia at 4"})["ok"]
-    assert actions.log[-1] == ("handoff", ("bob", "For Jinna", "Pick up Emelia at 4"))
+    assert actions.log[-1] == ("conversation_request", ("a1", "Dinner in 20"))
+    assert run("hub.handoff", {"title": "Pickup plan", "text": "Pick up Riley at 4"})["ok"]
+    assert actions.log[-1] == ("handoff", ("a1", "Pickup plan", "Pick up Riley at 4"))
 
     before = len(actions.log)
     for command, params in [

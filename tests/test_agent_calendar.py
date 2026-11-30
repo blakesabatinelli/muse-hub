@@ -97,12 +97,12 @@ def test_what_agents_send_is_read_generously_but_never_trusted():
 def test_the_command_validates_and_accepts_a_list_or_json_text():
     calls = []
     actions = SimpleNamespace(set_agent_calendar=lambda agent, events, no_access: calls.append((agent, events, no_access)) or {"accepted": len(events), "skipped": 0})
-    run_command = HubExecutor(actions, "bob").run
+    run_command = HubExecutor(actions, "a1").run
     event = {"title": "Dentist", "start": "2026-11-16T09:00:00-06:00"}
     assert run_command("hub.calendar.update", {"events": [event]})["payload"] == {"accepted": 1, "skipped": 0}
     assert run_command("hub.calendar.update", {"events": json.dumps([event])})["ok"]            # list passed as JSON text
     assert run_command("hub.calendar.update", {"events": [], "status": " No_Access "})["ok"]
-    assert calls == [("bob", [event], False), ("bob", [event], False), ("bob", [], True)]
+    assert calls == [("a1", [event], False), ("a1", [event], False), ("a1", [], True)]
     for bad in ({}, {"events": "not json"}, {"events": {"title": "x"}}, {"events": 5}):
         assert run_command("hub.calendar.update", bad)["ok"] is False
     assert len(calls) == 3
@@ -114,8 +114,8 @@ def clock(monkeypatch):
 
 
 def test_the_hub_asks_each_agent_and_shows_what_comes_back_in_that_agents_color(tmp_path, native, clock, monkeypatch):
-    pair(tmp_path, "bob")
-    pair(tmp_path, "pepper")
+    pair(tmp_path, "a1")
+    pair(tmp_path, "a2")
 
     async def scenario():
         hub = make(tmp_path, native)
@@ -126,11 +126,11 @@ def test_the_hub_asks_each_agent_and_shows_what_comes_back_in_that_agents_color(
         assert [a["calendar"] for a in native.state()["agents"]] == [
             {"enabled": True, "status": "offline", "count": 0, "updated": 0}] * 2
         bob, pepper = Session(), Session()
-        connect(hub, "bob", bob)
-        connect(hub, "pepper", pepper)
+        connect(hub, "a1", bob)
+        connect(hub, "a2", pepper)
         hub.tick()
         await settle(lambda: bob.sent and pepper.sent)
-        assert bob.sent[0][1] == hub.agents["bob"].sync_chat_id != hub.agents["bob"].chat_id
+        assert bob.sent[0][1] == hub.agents["a1"].sync_chat_id != hub.agents["a1"].chat_id
         assert "2026-11-14 up to but not including 2026-11-21" in bob.sent[0][0]
         assert [a["calendar"]["status"] for a in native.state()["agents"]] == ["waiting", "waiting"]
         hub.tick(); hub.tick()
@@ -138,7 +138,7 @@ def test_the_hub_asks_each_agent_and_shows_what_comes_back_in_that_agents_color(
         assert len(bob.sent) == 1                                   # not asked again while waiting
 
         # Bob answers from a worker thread, as a real command does.
-        answer = await asyncio.to_thread(HubExecutor(hub, "bob").run, "hub.calendar.update", {"events": [
+        answer = await asyncio.to_thread(HubExecutor(hub, "a1").run, "hub.calendar.update", {"events": [
             {"title": "Board prep", "start": "2026-11-16T09:00:00-06:00", "end": "2026-11-16T10:00:00-06:00", "calendar": "Work"},
             {"title": "Football", "start": "2026-11-20T19:30:00-06:00", "end": "2026-11-20T22:00:00-06:00"},
             {"title": "Last month", "start": "2026-10-10T09:00:00-05:00"},
@@ -149,17 +149,17 @@ def test_the_hub_asks_each_agent_and_shows_what_comes_back_in_that_agents_color(
         state = native.state()
         assert [(e["title"], e["calendar"], e["color"]) for e in state["calendar"]["events"]] == [
             ("Board prep", "Work", "#2F6FED"), ("Football", "Bob's calendar", "#2F6FED")]     # only this week
-        assert state["calendar"]["calendars"] == [{"id": "agent:bob", "name": "Bob's calendar", "color": "#2F6FED",
+        assert state["calendar"]["calendars"] == [{"id": "agent:a1", "name": "Bob's calendar", "color": "#2F6FED",
                                                    "source": "agent", "account": ""}]
         assert state["agents"][0]["calendar"] == {"enabled": True, "status": "ok", "count": 4, "updated": NOW}
 
         # Pepper has no calendar connected.
-        await asyncio.to_thread(HubExecutor(hub, "pepper").run, "hub.calendar.update", {"events": [], "status": "no_access"})
+        await asyncio.to_thread(HubExecutor(hub, "a2").run, "hub.calendar.update", {"events": [], "status": "no_access"})
         await settle(lambda: native.state()["agents"][1]["calendar"]["status"] == "no_access")
         assert len(native.state()["calendar"]["calendars"]) == 1
 
         # Pepper connects one later and shares an event Bob also has: shown once.
-        await asyncio.to_thread(HubExecutor(hub, "pepper").run, "hub.calendar.update", {"events": [
+        await asyncio.to_thread(HubExecutor(hub, "a2").run, "hub.calendar.update", {"events": [
             {"title": "football", "start": "2026-11-20T19:30:00-06:00", "end": "2026-11-20T22:00:00-06:00"},
             {"title": "Yoga", "start": "2026-11-15T07:00:00-06:00", "end": "2026-11-15T08:00:00-06:00"}]})
         await settle(lambda: len(native.state()["calendar"]["events"]) == 3)
@@ -196,22 +196,22 @@ def test_the_hub_asks_each_agent_and_shows_what_comes_back_in_that_agents_color(
         await settle()
         assert [e["title"] for e in native.state()["calendar"]["events"]] == ["Board prep", "Football"]
         assert native.state()["agents"][0]["calendar"]["status"] == "ok"
-        hub.command(json.dumps({"cmd": "unpair", "agent": "bob"}))
+        hub.command(json.dumps({"cmd": "unpair", "agent": "a1"}))
         await settle(lambda: native.state()["calendar"]["events"] == [])
-        assert not (tmp_path / "agents" / "bob" / "calendar.json").exists()
+        assert not (tmp_path / "agents" / "a1" / "calendar.json").exists()
         await hub.shutdown()
     run(restart())
 
     # An answer older than a day and a half is not shown after a restart.
-    stale = tmp_path / "agents" / "pepper" / "calendar.json"
+    stale = tmp_path / "agents" / "a2" / "calendar.json"
     record = json.loads(stale.read_text())
     record["updated"] = NOW - (agent_calendar.KEEP_S + 60) * 1000
     stale.write_text(json.dumps(record))
-    assert core_module.Agent("pepper", tmp_path / "agents" / "pepper").cal_events == []
+    assert core_module.Agent("a2", tmp_path / "agents" / "a2").cal_events == []
 
 
 def test_asking_is_paced_and_silence_is_reported(tmp_path, native, clock, monkeypatch):
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
     fake_time = [10_000.0]
 
     async def never_ends(**kw):
@@ -230,7 +230,7 @@ def test_asking_is_paced_and_silence_is_reported(tmp_path, native, clock, monkey
         hub._clock = lambda: fake_time[0]
         await hub.boot()
         session = Session()
-        connect(hub, "bob", session)
+        connect(hub, "a1", session)
 
         def status():
             return native.state()["agents"][0]["calendar"]["status"]
@@ -251,7 +251,7 @@ def test_asking_is_paced_and_silence_is_reported(tmp_path, native, clock, monkey
         fake_time[0] += agent_calendar.ASK_EVERY_S                   # an hour on, it asks again
         hub.tick()
         await settle(lambda: len(session.sent) == 2)
-        hub.set_agent_calendar("bob", [{"title": "Dentist", "start": "2026-11-16T09:00:00-06:00"}], False)
+        hub.set_agent_calendar("a1", [{"title": "Dentist", "start": "2026-11-16T09:00:00-06:00"}], False)
         await settle(lambda: status() == "ok")
 
         # A conversation may have changed the calendar: ask again shortly after it ends, not during it.
@@ -273,7 +273,7 @@ def test_asking_is_paced_and_silence_is_reported(tmp_path, native, clock, monkey
         assert [e["title"] for e in native.state()["calendar"]["events"]] == ["Dentist"]
 
         # While offline nothing is sent.
-        hub.agents["bob"].link = None
+        hub.agents["a1"].link = None
         fake_time[0] += agent_calendar.ASK_EVERY_S * 3
         hub.tick()
         await settle()
@@ -314,12 +314,12 @@ def test_the_default_schedule_is_sparing_and_refresh_still_asks(tmp_path, native
         night = [False]
         hub._is_night = lambda: night[0]
         session = Session()
-        connect(hub, "pepper", session)
+        connect(hub, "a2", session)
         hub.tick()
         await settle(lambda: len(session.sent) == 1)                # nothing held yet: asks at once
 
         def answer():
-            return asyncio.to_thread(HubExecutor(hub, "pepper").run, "hub.calendar.update", {"events": []})
+            return asyncio.to_thread(HubExecutor(hub, "a2").run, "hub.calendar.update", {"events": []})
         assert (await answer())["ok"]
         await settle()
         for hour, minute, asked in [(8, 0, 1), (11, 59, 1), (12, 0, 2), (12, 30, 2), (16, 59, 2), (17, 0, 3), (21, 0, 3)]:
@@ -327,7 +327,7 @@ def test_the_default_schedule_is_sparing_and_refresh_still_asks(tmp_path, native
             hub.tick()
             await settle()
             assert len(session.sent) == asked, (hour, minute, len(session.sent))
-            if hub.agents["pepper"].cal_waiting:
+            if hub.agents["a2"].cal_waiting:
                 assert (await answer())["ok"]
                 await settle()
 
@@ -347,10 +347,10 @@ def test_the_default_schedule_is_sparing_and_refresh_still_asks(tmp_path, native
         assert len(session.sent) == 4                               # already fresh for this slot
 
         # After a conversation the hub does not ask in this mode; the agent sends it unprompted instead.
-        hub.agents["pepper"].cal_ask_at = 0.0
-        status = (await asyncio.to_thread(HubExecutor(hub, "pepper").run, "hub.status", {}))["payload"]
+        hub.agents["a2"].cal_ask_at = 0.0
+        status = (await asyncio.to_thread(HubExecutor(hub, "a2").run, "hub.status", {}))["payload"]
         assert status["your_calendar_last_sent_minutes_ago"] == 0 and status["settings"]["calendar_sync"] == "three_daily"
-        changed = await asyncio.to_thread(HubExecutor(hub, "pepper").run, "hub.settings.set", {"calendar_sync": "manual"})
+        changed = await asyncio.to_thread(HubExecutor(hub, "a2").run, "hub.settings.set", {"calendar_sync": "manual"})
         assert changed["ok"] and "only when asked" in changed["payload"]["changed"][0]
         await settle()
         stamp[0] = ms(2026, 11, 19, 12, 0)

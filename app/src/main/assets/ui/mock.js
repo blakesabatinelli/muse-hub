@@ -2,7 +2,7 @@
  * Logs every command UI -> core to window.__sent and answers with believable state.
  * Scenarios via URL hash: #call-listening #call-speaking #unpaired #pairing #night #settings
  *   #agent-calendar-none #agent-calendar-waiting (the agents' calendars: no access / being asked)
- *   #dark #light (pin the theme) #page-calendar #page-calendar-agenda #page-news #page-weather
+ *   #dark #light (pin the theme) #page-calendar #page-calendar-agenda #page-cards #page-news #page-weather
  *   #agents (two open views, three Home tiles, a card with buttons and a checklist, a handoff card)
  *   #agents-view (the same, with Pepper's view open) #prompt-ask #prompt-open (an agent asks to talk)
  *   #design-rainy #design-paper #design-custom-page (a house design: dark and serif with a designed Home and a page,
@@ -82,7 +82,7 @@
     music: { access: false, installed: true, app: '', package: '', title: '', artist: '', album: '', playing: false,
              position_ms: 0, duration_ms: 0, at: 0, volume: 40, art_id: '', browse: false, status: '' },
     weather: {
-      location: 'Austin, TX', unit: 'F', temp: 72, code: 2, is_day: true, summary: 'Partly cloudy', high: 80, low: 61,
+      location: 'Rivermead', unit: 'F', temp: 72, code: 2, is_day: true, summary: 'Partly cloudy', high: 80, low: 61,
       hourly: [2, 3, 3, 61, 61, 3, 2, 0].map(function (code, i) {
         return { ts: Math.ceil(now / HOUR) * HOUR + i * HOUR, temp: [74, 75, 74, 70, 68, 69, 71, 72][i], code: code };
       }),
@@ -97,17 +97,17 @@
       items: [
         { title: 'City council approves new bike lanes along the river trail', source: 'Local News', link: 'https://example.com/1', ts: now - 4 * MIN, category: 'General' },
         { title: 'Chipmaker unveils a low power processor aimed at home devices', source: 'Tech Daily', link: 'https://example.com/2', ts: now - 12 * MIN, category: 'Tech' },
-        { title: 'Farmers markets across the region extend their hours for summer', source: 'Austin Chronicle', link: 'https://example.com/3', ts: now - 27 * MIN, category: 'General' },
+        { title: 'Farmers markets across the region extend their hours for summer', source: 'Harbor Gazette', link: 'https://example.com/3', ts: now - 27 * MIN, category: 'General' },
         { title: 'Film festival announces its opening night lineup and venues', source: 'Screen Beat', link: 'https://example.com/4', ts: now - 48 * MIN, category: 'Entertainment' },
         { title: 'Airport adds two nonstop routes starting this fall', source: 'AP', link: 'https://example.com/5', ts: now - 70 * MIN, category: 'Business' },
         { title: 'Open source team ships a major update to its browser engine', source: 'Tech Daily', link: 'https://example.com/6', ts: now - 2 * HOUR, category: 'Tech' },
-        { title: 'State parks report record spring attendance and plan more trail work', source: 'Texas Tribune', link: 'https://example.com/7', ts: now - 3 * HOUR, category: 'General' },
-        { title: 'Local bakery wins national award for its sourdough', source: 'Austin Chronicle', link: 'https://example.com/8', ts: now - 4 * HOUR, category: 'Business' },
-        { title: 'Chart topping band adds a second night to its Austin stop', source: 'Screen Beat', link: 'https://example.com/9', ts: now - 5 * HOUR, category: 'Entertainment' },
-        { title: 'Utility crews finish upgrades to the downtown power grid', source: 'KUT', link: 'https://example.com/10', ts: now - 7 * HOUR, category: 'General' },
+        { title: 'State parks report record spring attendance and plan more trail work', source: 'Valley Courier', link: 'https://example.com/7', ts: now - 3 * HOUR, category: 'General' },
+        { title: 'Local bakery wins national award for its sourdough', source: 'Harbor Gazette', link: 'https://example.com/8', ts: now - 4 * HOUR, category: 'Business' },
+        { title: 'Chart topping band adds a second night to its Rivermead stop', source: 'Screen Beat', link: 'https://example.com/9', ts: now - 5 * HOUR, category: 'Entertainment' },
+        { title: 'Utility crews finish upgrades to the downtown power grid', source: 'Metro Radio', link: 'https://example.com/10', ts: now - 7 * HOUR, category: 'General' },
         { title: 'Regional bank reports steady growth in small business lending', source: 'Business Wire', link: 'https://example.com/11', ts: now - 9 * HOUR, category: 'Business' },
         { title: 'Startup shows a pocket sized robot that folds the laundry', source: 'Tech Daily', link: 'https://example.com/12', ts: now - 13 * HOUR, category: 'Tech' },
-        { title: 'Museum announces a free admission weekend for families', source: 'KUT', link: 'https://example.com/13', ts: now - 22 * HOUR, category: 'General' },
+        { title: 'Museum announces a free admission weekend for families', source: 'Metro Radio', link: 'https://example.com/13', ts: now - 22 * HOUR, category: 'General' },
         { title: 'Heritage tree program plants five hundred oaks this season', source: 'Local News', link: 'https://example.com/14', ts: 0, category: 'General' }
       ],
       sources: [
@@ -128,7 +128,7 @@
         { id: 'pepper', name: 'Pepper', wake: ['hey pepper'], color: '#E5484D', calendar: true,
           permissions: { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, camera: false, speak_first: 'ask' } }
       ],
-      location: { name: 'Austin, TX', lat: 30.2672, lon: -97.7431 },
+      location: { name: 'Rivermead', lat: 45.0, lon: 10.0 },
       unit: 'F',
       calendars: [
         { name: 'Family', url: 'https://calendar.example.com/private/family/basic.ics' },
@@ -170,10 +170,10 @@
     ev('Family', 'Grandparents visiting', midnight(2), midnight(5), true),
     ev(BOB, 'Morning standup', at(0, 8, 30), at(0, 9, 0), false, 'Video call'),
     ev(BOB, 'Design review', at(0, 13, 30), at(0, 15, 0), false, 'Room 4'),
-    ev(PEPPER, 'Piano lesson', at(0, 14, 0), at(0, 15, 30), false, 'Maple Music'),
-    ev(PEPPER, 'Soccer practice', at(0, 17, 30), at(0, 19, 0), false, 'Zilker Park'),
+    ev(PEPPER, 'Piano lesson', at(0, 14, 0), at(0, 15, 30), false, 'Studio Four'),
+    ev(PEPPER, 'Soccer practice', at(0, 17, 30), at(0, 19, 0), false, 'Cedar Field'),
     ev('Family', 'Dinner at Grandma\'s', at(0, 19, 30), at(0, 21, 0), false),
-    ev('Family', 'Dentist, Maya', at(1, 9, 0), at(1, 10, 0), false, 'Bouldin Dental'),
+    ev('Family', 'Dentist, Ada', at(1, 9, 0), at(1, 10, 0), false, 'Elm Street Dental'),
     ev(BOB, 'Team planning', at(1, 11, 0), at(1, 12, 30), false),
     ev(PEPPER, 'Swim lessons', at(2, 16, 0), at(2, 17, 0), false, 'Community pool'),
     ev(PEPPER, 'Parent-teacher conferences', at(3, 15, 0), at(3, 16, 0), false, 'Room 12'),
@@ -204,7 +204,7 @@
       { id: 'cb1', agent: 'bob', kind: 'card', title: 'Tacos tonight?', text: 'I can start the shopping list for you.', ts: now - MIN, expires: null,
         buttons: [{ id: 'yes', label: 'Yes' }, { id: 'not_tonight', label: 'Not tonight' }], answered: null,
         checklist: [{ id: 'i1', text: 'Limes', checked: false }, { id: 'i2', text: 'Cilantro', checked: true }, { id: 'i3', text: 'Tortillas', checked: false }] },
-      { id: 'h1', agent: 'pepper', kind: 'handoff', from: 'bob', title: 'For Pepper', text: 'Pick up Emelia at 4. The bus is late.', ts: now - 3 * MIN, expires: null }
+      { id: 'h1', agent: 'pepper', kind: 'handoff', from: 'bob', title: 'For Pepper', text: 'Pick up Wren at 4. The bus is late.', ts: now - 3 * MIN, expires: null }
     );
     S.views = [
       { id: 'v1', agent: 'pepper', title: 'Weeknight tacos', ts: now - 4 * MIN, expires: now + 4 * HOUR, blocks: [
@@ -217,7 +217,7 @@
           { text: 'Fold in the beans and simmer.', timer_minutes: 4 },
           { text: 'Set out the toppings and serve.', timer_minutes: null }] },
         { id: 'b5', type: 'checklist', items: [{ id: 'i1', text: 'Ground beef', checked: false }, { id: 'i2', text: 'Tortillas', checked: true }, { id: 'i3', text: 'Black beans', checked: false }, { id: 'i4', text: 'Limes', checked: false }] },
-        { id: 'b6', type: 'table', columns: ['Who', 'Heat', 'Extras'], rows: [['Clayton', 'Hot', 'Jalapeno'], ['Emelia', 'Mild', 'Cheese only'], ['Maya', 'Mild', 'No onion']] },
+        { id: 'b6', type: 'table', columns: ['Who', 'Heat', 'Extras'], rows: [['Rowan', 'Hot', 'Jalapeno'], ['Wren', 'Mild', 'Cheese only'], ['Ada', 'Mild', 'No onion']] },
         { id: 'b7', type: 'progress', label: 'Shopping', value: 0.5, detail: '2 of 4 items' },
         { id: 'b8', type: 'countdown', label: 'Dinner', ends: now + 25 * MIN },
         { id: 'b9', type: 'buttons', items: [{ id: 'another_recipe', label: 'Another recipe' }, { id: 'done', label: 'Done' }] }
@@ -228,9 +228,9 @@
       ] }
     ];
     S.tiles = [
-      { agent: 'bob', slot: 1, title: 'Commute', value: '24 min', detail: 'I-35 is clear', updated: now - 6 * MIN, refresh_minutes: 30 },
+      { agent: 'bob', slot: 1, title: 'Commute', value: '24 min', detail: 'Route 9 is clear', updated: now - 6 * MIN, refresh_minutes: 30 },
       { agent: 'bob', slot: 2, title: 'Trash', value: 'Tonight', detail: '', updated: now - 20 * MIN, refresh_minutes: 0 },
-      { agent: 'pepper', slot: 1, title: 'Game', value: '7:00 pm', detail: 'Lake Travis at home', updated: now - 12 * MIN, refresh_minutes: 60 }
+      { agent: 'pepper', slot: 1, title: 'Game', value: '7:00 pm', detail: 'Northfield at home', updated: now - 12 * MIN, refresh_minutes: 60 }
     ];
   }
 
@@ -254,7 +254,7 @@
     return { id: 'p1', title: 'Game day', layout: [
       { id: 'w1', widget: 'block', col: 1, row: 1, w: 6, h: 3, options: { block: { type: 'countdown', label: 'Kickoff', ends: Date.now() + 90 * MIN } } },
       { id: 'w2', widget: 'block', col: 7, row: 1, w: 6, h: 3, options: { block: { type: 'figures', items: [
-        { label: 'Lake Travis', value: '8-1', detail: '' }, { label: 'Westlake', value: '7-2', detail: '' }] } } },
+        { label: 'Northfield', value: '8-1', detail: '' }, { label: 'Eastbrook', value: '7-2', detail: '' }] } } },
       { id: 'w3', widget: 'news', col: 1, row: 4, w: 6, h: 5, options: { category: '' } },
       { id: 'w4', widget: 'week', col: 7, row: 4, w: 6, h: 5, options: {} }
     ] };
@@ -507,11 +507,11 @@
     S.camera = { agent: 'bob', why: 'Checking whether the front door is closed', since_ms: now };
   } else if (scenario === 'live' || scenario === 'live-factory') {
     S.live = scenario === 'live'
-      ? { enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'live', sha: '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b',
+      ? { enabled: true, repo: 'example/muse-hub', branch: 'main', state: 'live', sha: '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b',
           message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera', at_ms: now - 5 * MIN, previous: true, checked_ms: now - 2 * MIN, problem: '',
           last_bad: { sha: '9d41e07c2b8a5f3e6d1c0b9a8f7e6d5c4b3a2f1e', message: 'Add a faster weather refresh', author: 'Jo Park',
             why: 'AttributeError: module hubcore.weather has no attribute fetch_now\nhubcore/api.py:41' } }
-      : { enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'factory', sha: '', message: '', author: '', at_ms: 0, previous: false,
+      : { enabled: true, repo: 'example/muse-hub', branch: 'main', state: 'factory', sha: '', message: '', author: '', at_ms: 0, previous: false,
           checked_ms: 0, problem: 'no_token', last_bad: null };
   } else if (scenario === 'agents' || scenario === 'agents-view') {
     agentsContent();

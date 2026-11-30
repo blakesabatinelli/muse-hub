@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 SETTINGS_FILE = "settings.json"
-AGENT_IDS = ("bob", "pepper")   # fixed slots; names and wake phrases are editable
+AGENT_IDS = ("a1", "a2")   # fixed, opaque slots (never shown to people); names and wake phrases are editable
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 _HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _WAKE = re.compile(r"[a-z][a-z' ]{1,39}")
@@ -37,13 +37,17 @@ PERMISSIONS = {"screen": True, "views": True, "settings": True, "handoff": True,
 SPEAK_FIRST = ("off", "ask", "open")
 
 DEFAULTS = {
+    # Wake phrases are "hey" plus the name in lower case. The recogniser on the tablet only knows
+    # words from its speech model's vocabulary; ordinary English words such as these are safe.
     "agents": [
-        {"id": "bob", "name": "Bob", "wake": ["hey bob"], "color": "#2F6FED", "calendar": True,
+        {"id": "a1", "name": "Assistant", "wake": ["hey assistant"], "color": "#0E5A6B", "calendar": True,
          "permissions": dict(PERMISSIONS)},
-        {"id": "pepper", "name": "Pepper", "wake": ["hey pepper"], "color": "#E5484D", "calendar": True,
-         "permissions": dict(PERMISSIONS)},
+        {"id": "a2", "name": "Second assistant", "wake": ["hey second assistant"], "color": "#B4532A",
+         "calendar": True, "permissions": dict(PERMISSIONS)},
     ],
-    "location": {"name": "Austin, TX", "lat": 30.2672, "lon": -97.7431},
+    # No location until someone sets one: the weather page then says so. A name without coordinates
+    # (lat and lon null) is a place still to be looked up.
+    "location": {"name": "", "lat": None, "lon": None},
     "unit": "F",
     "calendars": [],
     # Feeds marked "checked" answered an ordinary automated reader in Nov 2026.
@@ -77,8 +81,11 @@ DEFAULTS = {
     "voice_gain": 70,
     "theme": "auto",
     "night": {"start": "22:00", "end": "06:00"},
-    "timezone": "America/Chicago",
+    "timezone": "UTC",      # the app passes the tablet's own zone; this is only the last resort
 }
+
+
+DEFAULTS_BY_ID = {agent["id"]: agent for agent in DEFAULTS["agents"]}
 
 
 def _text(value, limit: int, default: str = "") -> str:
@@ -99,6 +106,12 @@ def _https(value) -> str:
     if url.lower().startswith("webcal://"):
         url = "https://" + url[len("webcal://"):]
     return url if url.lower().startswith("https://") else ""
+
+
+def default_wake(name: str) -> list[str]:
+    """The wake phrase a name gets when nobody chose one: "hey" and the name in lower case."""
+    phrase = " ".join(f"hey {name}".lower().split())
+    return [phrase] if _WAKE.fullmatch(phrase) else []
 
 
 def clean_wake(phrases, default: list[str]) -> list[str]:
@@ -140,16 +153,24 @@ def clean(raw, timezone: str | None = None) -> dict:
                 agent["permissions"][key] = value if value in SPEAK_FIRST else default
             else:
                 agent["permissions"][key] = value if isinstance(value, bool) else default
-        wake = [p for p in clean_wake(source.get("wake"), agent["wake"]) if p not in taken]
-        agent["wake"] = wake or [p for p in agent["wake"] if p not in taken] or [f"hey {agent['id']}"]
+        # Wake phrases nobody chose follow the name; a name that cannot be spoken as a phrase
+        # (digits, symbols) keeps the slot's own.
+        slot_wake = agent["wake"]
+        fallback = default_wake(agent["name"]) or slot_wake
+        wake = [p for p in clean_wake(source.get("wake"), fallback) if p not in taken]
+        agent["wake"] = (wake or [p for p in dict.fromkeys(fallback + slot_wake) if p not in taken]
+                         or ["okay " + DEFAULTS_BY_ID[agent["id"]]["name"].lower()])
         taken.update(agent["wake"])
 
     location = raw.get("location")
     if isinstance(location, dict):
         lat = _number(location.get("lat"), -90, 90, None)
         lon = _number(location.get("lon"), -180, 180, None)
+        name = _text(location.get("name"), 60)
         if lat is not None and lon is not None:
-            out["location"] = {"name": _text(location.get("name"), 60, "Home"), "lat": lat, "lon": lon}
+            out["location"] = {"name": name or "Home", "lat": lat, "lon": lon}
+        elif name and location.get("lat") in (None, "") and location.get("lon") in (None, ""):
+            out["location"] = {"name": name, "lat": None, "lon": None}      # the hub looks the place up
     if raw.get("unit") in ("F", "C"):
         out["unit"] = raw["unit"]
 

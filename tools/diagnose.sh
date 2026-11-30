@@ -57,19 +57,24 @@ redact() { sed -E 's/mgst_[A-Za-z0-9_-]+/mgst_<hidden>/g; s/(Bearer|token"?[:=])
   echo "  (end of list)"
   echo
   echo "== Agents =="
-  for slot in bob pepper; do
-    dir="files/agents/$slot"
+  for spec in "a1 AGENT1_SDK_TOKEN BOB_SDK_TOKEN bob" "a2 AGENT2_SDK_TOKEN PEPPER_SDK_TOKEN pepper"; do
+    read -r slot new_key old_key old_slot <<<"$spec"
+    # An app not yet updated past the old slot names still keeps bob/pepper here.
+    if [ -z "$(in_app "ls -d files/agents/$slot 2>/dev/null")" ] && [ -n "$(in_app "ls -d files/agents/$old_slot 2>/dev/null")" ]; then
+      dir="files/agents/$old_slot"
+    else
+      dir="files/agents/$slot"
+    fi
     token="$(in_app "cat $dir/sdk_token 2>/dev/null" | tr -d '[:space:]')"
     pairing="$(in_app "cat $dir/pairing.json 2>/dev/null")"
-    echo "$slot:"
+    echo "assistant ${slot#a}:"
     if printf '%s' "$token" | grep -Eq '^mgst_[A-Za-z0-9_-]{43}$'; then
       # The first 12 characters are what gadgets.muse.ai itself lists for each token, so you can match them up.
       echo "  sdk token on tablet: yes, well formed, shown at gadgets.muse.ai as $(printf '%s' "$token" | cut -c1-12)..."
     elif [ -n "$token" ]; then echo "  sdk token on tablet: present but malformed"
     else echo "  sdk token on tablet: none"; fi
     if [ -f local/sdk-tokens.env ]; then
-      key="$(printf '%s' "$slot" | tr '[:lower:]' '[:upper:]')_SDK_TOKEN"
-      mine="$(grep -E "^$key=" local/sdk-tokens.env | tail -1 | cut -d= -f2- | tr -d '[:space:]')"
+      mine="$(grep -E "^($new_key|$old_key)=" local/sdk-tokens.env | sort | head -1 | cut -d= -f2- | tr -d '[:space:]"'"'"'')"
       [ -n "$mine" ] && { [ "$mine" = "$token" ] && echo "  same as local/sdk-tokens.env: yes" || echo "  same as local/sdk-tokens.env: NO"; }
     fi
     if printf '%s' "$pairing" | grep -q '"access_token"'; then

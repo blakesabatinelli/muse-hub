@@ -2,10 +2,11 @@
 # Change hub settings from the Mac over adb, so long links and tokens never
 # have to be typed on the tablet. Works with the debug build (it uses run-as).
 #
-#   tools/hub-config.sh add-calendar "Family" "https://calendar.google.com/calendar/ical/.../basic.ics"
-#   tools/hub-config.sh remove-calendar "Family"
+#   tools/hub-config.sh add-calendar "School" "https://calendar.google.com/calendar/ical/.../basic.ics"
+#   tools/hub-config.sh remove-calendar "School"
 #   tools/hub-config.sh list
-#   tools/hub-config.sh set-token bob mgst_...        (then Pair, or Unpair and Pair again, on the hub)
+#   tools/hub-config.sh set-token 1 mgst_...          (then Pair, or Unpair and Pair again, on the hub)
+#     1 is the first assistant in Settings, 2 the second, whatever you named them.
 #
 # Google Calendar: Settings > (pick the calendar) > Integrate calendar >
 # "Secret address in iCal format". Anyone with that link can read the
@@ -28,10 +29,16 @@ action="${1:-}"
 case "$action" in
   set-token)
     agent="${2:-}"; token="${3:-}"
-    case "$agent" in bob|pepper) ;; *) die "Agent must be bob or pepper (the slot, whatever you renamed it to)." ;; esac
+    # The slot folders were called bob and pepper before; an app not yet updated still has them.
+    case "$agent" in
+      1|a1|agent1|bob) slot=a1; old=bob ;;
+      2|a2|agent2|pepper) slot=a2; old=pepper ;;
+      *) die "Say which assistant: 1 (the first in Settings) or 2 (the second)." ;;
+    esac
+    dir="files/agents/$(in_app "if [ -d files/agents/$slot ]; then echo $slot; elif [ -d files/agents/$old ]; then echo $old; else echo $slot; fi" | tr -d '[:space:]')"
     printf '%s' "$token" | grep -Eq '^mgst_[A-Za-z0-9_-]{43}$' || die "That does not look like an SDK token (mgst_ plus 43 characters)."
-    in_app "mkdir -p files/agents/$agent && cat > files/agents/$agent/sdk_token && chmod 600 files/agents/$agent/sdk_token" <<<"$token"
-    echo "Token saved for $agent. On the hub: Settings > Pair with Muse app (Unpair first if it was already paired)."
+    in_app "mkdir -p $dir && cat > $dir/sdk_token && chmod 600 $dir/sdk_token" <<<"$token"
+    echo "Token saved for assistant ${slot#a}. On the hub: Settings > Pair with Muse app (Unpair first if it was already paired)."
     ;;
   add-calendar|remove-calendar|list)
     current="$(in_app 'cat files/settings.json 2>/dev/null || echo {}')"

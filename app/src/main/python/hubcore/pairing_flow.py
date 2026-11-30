@@ -195,7 +195,7 @@ def import_pairing(import_dir, directory) -> str | None:
     """Adopt ``identity.json`` and ``pairing.json`` produced on another machine.
 
     The escape hatch for a tablet whose Bluetooth cannot advertise: pair a
-    Linux box with the SDK, then push both files (see README). Returns a
+    Linux box with the SDK, then push both files (see docs/SETUP.md). Returns a
     problem description, or None on success. The imported files are removed.
     """
     source = Path(import_dir)

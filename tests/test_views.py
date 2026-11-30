@@ -15,7 +15,7 @@ def test_a_recipe_view_comes_out_in_the_documented_shape():
             "Warm the tortillas", {"text": "Brown the beef", "timer_minutes": 8},
             {"text": "Rest", "timer_minutes": "five"}, {"text": ""}, 7]},
         {"type": "checklist", "items": ["Beef", {"text": "Tortillas", "checked": True}, {"label": "Limes", "id": "Limes!"}]},
-        {"type": "table", "columns": ["Who", "Heat"], "rows": [["Clayton", "Hot", "extra"], ["Emelia"], "bad"]},
+        {"type": "table", "columns": ["Who", "Heat"], "rows": [["Sam", "Hot", "extra"], ["Riley"], "bad"]},
         {"type": "figures", "items": [{"label": "Prep", "value": 10, "detail": "min"}, {"label": "no value"}]},
         {"type": "progress", "label": "Done", "value": 0.5},
         {"type": "buttons", "items": ["Start over", {"id": "done", "label": "All done"}]},
@@ -32,7 +32,7 @@ def test_a_recipe_view_comes_out_in_the_documented_shape():
                                  {"id": "i2", "text": "Tortillas", "checked": True},
                                  {"id": "limes", "text": "Limes", "checked": False}]
     assert built[4] == {"id": "b5", "type": "table", "columns": ["Who", "Heat"],
-                        "rows": [["Clayton", "Hot"], ["Emelia", ""]]}
+                        "rows": [["Sam", "Hot"], ["Riley", ""]]}
     assert built[5]["items"] == [{"label": "Prep", "value": "10", "detail": "min"}]
     assert built[6] == {"id": "b7", "type": "progress", "label": "Done", "value": 0.5, "detail": ""}
     assert built[7]["items"] == [{"id": "start_over", "label": "Start over"}, {"id": "done", "label": "All done"}]

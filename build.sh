@@ -3,12 +3,13 @@
 #
 #   ./build.sh            build dist/muse-hub-debug.apk
 #   ./build.sh --install  build, then install and launch on the tablet over adb
+#   ./build.sh --install --sync
+#                         also commit what changed here, take in what was pushed
+#                         to the repository, and push (for hubs that follow your
+#                         repository with live updates; docs/LIVE.md)
 #
-# The hubs follow the git repository (docs/PROTOCOL.md, "Live updates"), so a
-# build first commits what changed here, takes in what the agents pushed, and
-# pushes: what gets installed is then exactly a commit the repository has.
-# HUB_NO_GIT=1 skips that; the tablet then ignores the repository until a
-# later build.
+# Without --sync (or HUB_GIT_SYNC=1) the build never touches git. A tablet that
+# follows a repository then keeps this install until the repository moves past it.
 #
 # Needs network access to Google's Android repository, Maven Central,
 # chaquo.com and alphacephei.com. On a Mac with Homebrew it installs what is
@@ -22,7 +23,14 @@ die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 INSTALL=0
-[ "${1:-}" = "--install" ] && INSTALL=1
+SYNC="${HUB_GIT_SYNC:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL=1 ;;
+    --sync) SYNC=1 ;;
+    *) die "Unknown option $arg. Use --install and/or --sync." ;;
+  esac
+done
 
 brew_install() {   # brew_install <what it is> <brew args...>
   local what="$1"; shift
@@ -129,7 +137,9 @@ if [ ! -f "$MODEL_DIR/am/final.mdl" ]; then
 fi
 
 # -- The repository ---------------------------------------------------------------------
-if [ "${HUB_NO_GIT:-}" != 1 ] && have git && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [ "$SYNC" = 1 ]; then
+  have git && git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "--sync needs this folder to be a git repository."
+
   if [ -n "$(git status --porcelain)" ]; then
     version="$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)"
     say "Committing the changes on this computer (build $version)"
@@ -140,7 +150,7 @@ if [ "${HUB_NO_GIT:-}" != 1 ] && have git && git rev-parse --is-inside-work-tree
     say "Taking in what was pushed to the repository, then pushing"
     if ! git pull --rebase -q; then
       git rebase --abort >/dev/null 2>&1 || true
-      die "The repository has changes that clash with the ones here. Nothing was built. Resolve it with git (git pull --rebase), or rerun with HUB_NO_GIT=1 to build what is on this computer."
+      die "The repository has changes that clash with the ones here. Nothing was built. Resolve it with git (git pull --rebase), or rerun without --sync to build what is on this computer."
     fi
     git push -q || say "WARNING: could not push. The tablet will run this build and ignore the repository until a later build is pushed."
   fi
@@ -167,6 +177,8 @@ if [ "$INSTALL" = 1 ]; then
   # Music remote: the right to control the tablet's music app (the hub reads no notifications).
   "$ADB" shell cmd notification allow_listener home.musehub/home.musehub.MediaWatch >/dev/null 2>&1 \
     || say "Could not allow music control over adb. On the tablet: Music > Allow music control."
+  # local/ is git-ignored and holds what belongs to one household: local/sdk-tokens.env with
+  # AGENT1_SDK_TOKEN, AGENT2_SDK_TOKEN and optionally HUB_REPO_TOKEN (see tools/load-tokens.sh).
   if [ -f local/sdk-tokens.env ]; then
     say "Loading SDK tokens from local/sdk-tokens.env"
     ADB="$ADB" tools/load-tokens.sh local/sdk-tokens.env

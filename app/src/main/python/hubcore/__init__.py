@@ -5,7 +5,7 @@ tests. It never imports anything Android-specific: hardware is reached only
 through the ``native`` object described in docs/PROTOCOL.md.
 """
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 
 # The kernel (Kotlin, musegadget, hubboot) this code needs; see "Live updates" in docs/PROTOCOL.md.
 NEEDS_KERNEL = 1

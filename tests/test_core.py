@@ -6,7 +6,8 @@ import time
 
 import pytest
 
-from hubcore import core as core_module
+from hubcore import core as core_module, settings as settings_store
+from hubcore.commands import HubExecutor
 from hubcore.core import Hub
 from musegadget import config, muse_api
 
@@ -19,7 +20,24 @@ def pair(tmp_path, agent):
     config.save_json(config.PAIRING_FILE, record, tmp_path / "agents" / agent)
 
 
+# The sample household most tests use: two assistants with names, wake phrases and colors chosen
+# explicitly (the hub's own defaults are "Assistant" and "Second assistant"; see test_settings).
+SAMPLE_AGENTS = [
+    {"id": "a1", "name": "Bob", "wake": ["hey bob"], "color": "#2F6FED"},
+    {"id": "a2", "name": "Pepper", "wake": ["hey pepper"], "color": "#E5484D"},
+]
+SAMPLE_LOCATION = {"name": "Springfield, IL", "lat": 39.7817, "lon": -89.6501}
+
+
+def sample_settings(tmp_path, **extra):
+    """Save the sample household's settings unless the test already saved some."""
+    path = tmp_path / settings_store.SETTINGS_FILE
+    if not path.exists():
+        settings_store.save(tmp_path, {"agents": SAMPLE_AGENTS, "location": SAMPLE_LOCATION, **extra})
+
+
 def make(tmp_path, native, **options):
+    sample_settings(tmp_path)
     return Hub(tmp_path, tmp_path / "import", "America/Chicago", native, fetch_feeds=False, **options)
 
 
@@ -51,7 +69,7 @@ def test_a_fresh_hub_shows_two_unpaired_agents_and_listens_for_both_names(tmp_pa
         await settle()
         state = native.state()
         assert [(a["id"], a["name"], a["status"], a["has_token"]) for a in state["agents"]] == [
-            ("bob", "Bob", "unpaired", False), ("pepper", "Pepper", "unpaired", False)]
+            ("a1", "Bob", "unpaired", False), ("a2", "Pepper", "unpaired", False)]
         assert state["agents"][0]["ble_name"] != state["agents"][1]["ble_name"]
         assert state["agents"][0]["ble_name"].startswith("MuseGadget")
         assert state["call"] is None and state["pairing"] is None and state["version"]
@@ -69,7 +87,7 @@ def test_a_fresh_hub_shows_two_unpaired_agents_and_listens_for_both_names(tmp_pa
 
 
 def test_a_wake_phrase_opens_a_conversation_with_that_agent_only(tmp_path, native):
-    pair(tmp_path, "pepper")
+    pair(tmp_path, "a2")
     seen = {}
 
     async def fake_runner(**kw):
@@ -85,10 +103,10 @@ def test_a_wake_phrase_opens_a_conversation_with_that_agent_only(tmp_path, nativ
         await hub.boot()
         hub.on_wake("hey pepper")
         await settle(lambda: native.state()["call"] and native.state()["call"]["phase"] == "listening")
-        assert native.state()["call"]["agent"] == "pepper"
+        assert native.state()["call"]["agent"] == "a2"
         assert native.named("micMode")[-1] == ("call",) and native.named("chime") == [("wake",)]
-        assert seen["state_dir"] == tmp_path / "agents" / "pepper"
-        assert seen["idle_timeout"] == 20 and seen["identity"] is hub.agents["pepper"].identity
+        assert seen["state_dir"] == tmp_path / "agents" / "a2"
+        assert seen["idle_timeout"] == 20 and seen["identity"] is hub.agents["a2"].identity
         # The hub chat has not been set up in this test, so the call says it uses the main chat.
         assert seen["thread_id"] is None and "main chat" in native.toasts()[-1]
 
@@ -102,7 +120,7 @@ def test_a_wake_phrase_opens_a_conversation_with_that_agent_only(tmp_path, nativ
         assert not native.named("speakerFlush")          # a normal ending lets the last words play out
         reply = native.state()["feed"][0]
         assert (reply["agent"], reply["kind"], reply["title"], reply["text"]) == (
-            "pepper", "reply", "Pepper", "Eight minutes for al dente.")
+            "a2", "reply", "Pepper", "Eight minutes for al dente.")
         assert reply["expires"] - reply["ts"] == 30 * 60_000
         hub.push_mic(b"\x01\x00" * 960)             # dropped once the call is over
         await hub.shutdown()
@@ -111,7 +129,7 @@ def test_a_wake_phrase_opens_a_conversation_with_that_agent_only(tmp_path, nativ
 
 
 def test_end_and_failure_both_hand_the_microphone_back(tmp_path, native):
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
     mode = {"fail": False}
 
     async def fake_runner(**kw):
@@ -123,7 +141,7 @@ def test_end_and_failure_both_hand_the_microphone_back(tmp_path, native):
         hub = make(tmp_path, native, call_runner=fake_runner)
         hub._start_link = lambda agent: None
         await hub.boot()
-        hub.command(json.dumps({"cmd": "start_call", "agent": "bob"}))
+        hub.command(json.dumps({"cmd": "start_call", "agent": "a1"}))
         await settle(lambda: hub.call is not None)
         hub.command('{"cmd": "end_call"}')
         await settle(lambda: hub.call is None)
@@ -131,7 +149,7 @@ def test_end_and_failure_both_hand_the_microphone_back(tmp_path, native):
         assert native.named("speakerFlush") == [()]      # hanging up cuts the agent off at once
 
         mode["fail"] = True
-        hub.command(json.dumps({"cmd": "start_call", "agent": "bob"}))
+        hub.command(json.dumps({"cmd": "start_call", "agent": "a1"}))
         await settle(lambda: "Could not reach Bob" in " ".join(native.toasts()))
         assert hub.call is None and native.named("chime")[-1] == ("error",)
         assert native.named("micMode")[-1] == ("wake",)
@@ -150,7 +168,7 @@ def test_agents_put_cards_timers_and_announcements_on_the_screen_from_worker_thr
     hub = make(tmp_path, native)
     hub.start_thread()
     try:
-        bob, pepper = HubExecutor(hub, "bob").run, HubExecutor(hub, "pepper").run
+        bob, pepper = HubExecutor(hub, "a1").run, HubExecutor(hub, "a2").run
         card = bob("hub.card.show", {"title": "Dinner plan", "text": "Tacos at 6:30", "minutes": 60})
         assert card["ok"]
         assert pepper("hub.card.show", {"title": "Shopping", "text": "Limes"})["ok"]
@@ -168,7 +186,7 @@ def test_agents_put_cards_timers_and_announcements_on_the_screen_from_worker_thr
         state = native.state()
         assert [i["title"] for i in state["feed"]] == ["Bob", "Shopping", "Dinner plan"]
         assert state["feed"][2]["id"] == card["payload"]["card_id"]
-        assert state["timers"][1]["id"] == timer["timer_id"] and state["timers"][1]["agent"] == "pepper"
+        assert state["timers"][1]["id"] == timer["timer_id"] and state["timers"][1]["agent"] == "a2"
         assert native.named("say") == [("Dinner is ready.",)]
 
         assert bob("hub.card.clear", {})["payload"] == {"removed": 2}
@@ -189,8 +207,8 @@ def test_a_finished_timer_chimes_speaks_and_leaves_a_card_and_cards_expire(tmp_p
         await hub.boot()
         clock = [1_000_000]
         monkeypatch.setattr(core_module, "now_ms", lambda: clock[0])
-        hub.timers.append({"id": "t1", "label": "Pasta", "agent": "pepper", "ends": 1_060_000})
-        hub._add_feed("bob", "card", "Short lived", "x", 1)
+        hub.timers.append({"id": "t1", "label": "Pasta", "agent": "a2", "ends": 1_060_000})
+        hub._add_feed("a1", "card", "Short lived", "x", 1)
         hub.tick()
         assert hub.timers and len(hub.feed) == 1
         clock[0] = 1_060_000
@@ -204,34 +222,34 @@ def test_a_finished_timer_chimes_speaks_and_leaves_a_card_and_cards_expire(tmp_p
 
 
 def test_tokens_settings_pairing_window_and_unpair(tmp_path, native):
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
 
     async def scenario():
         hub = make(tmp_path, native)
         started = []
         hub._start_link = lambda agent: started.append(agent.id)
         await hub.boot()
-        assert started == ["bob"]
+        assert started == ["a1"]
 
         def send(**message):
             hub.command(json.dumps(message))
 
-        send(cmd="set_token", agent="pepper", token="mgst_wrong")
+        send(cmd="set_token", agent="a2", token="mgst_wrong")
         await settle(lambda: native.toasts())
         assert "not valid" in native.toasts()[-1] and not native.state()["agents"][1]["has_token"]
-        send(cmd="set_token", agent="pepper", token=f"  {TOKEN}\n")
+        send(cmd="set_token", agent="a2", token=f"  {TOKEN}\n")
         await settle(lambda: native.state()["agents"][1]["has_token"])
-        token_file = tmp_path / "agents" / "pepper" / "sdk_token"
+        token_file = tmp_path / "agents" / "a2" / "sdk_token"
         assert token_file.read_text().strip() == TOKEN and oct(token_file.stat().st_mode & 0o777) == "0o600"
         assert not native.state()["agents"][0]["has_token"]            # tokens are per agent
 
-        send(cmd="pair_start", agent="pepper")
+        send(cmd="pair_start", agent="a2")
         await settle(lambda: native.state()["pairing"])
         pairing = native.state()["pairing"]
-        assert pairing["agent"] == "pepper" and pairing["step"] == "open"
+        assert pairing["agent"] == "a2" and pairing["step"] == "open"
         assert pairing["ble_name"] == native.state()["agents"][1]["ble_name"] == native.named("bleOpen")[0][0]
         assert pairing["ends"] > time.time() * 1000 + 500_000
-        send(cmd="start_call", agent="bob")
+        send(cmd="start_call", agent="a1")
         await settle()
         assert hub.call is None and "Finish pairing" in native.toasts()[-1]
         hub.ble_event("connected")
@@ -254,10 +272,10 @@ def test_tokens_settings_pairing_window_and_unpair(tmp_path, native):
             hub._end_call()
             await settle(lambda: hub.call is None)
 
-        send(cmd="unpair", agent="bob")
+        send(cmd="unpair", agent="a1")
         await settle(lambda: native.state()["agents"][0]["status"] == "unpaired")
-        assert not (tmp_path / "agents" / "bob" / "pairing.json").exists()
-        assert (tmp_path / "agents" / "bob" / "identity.json").exists()   # identity survives unpairing
+        assert not (tmp_path / "agents" / "a1" / "pairing.json").exists()
+        assert (tmp_path / "agents" / "a1" / "identity.json").exists()   # identity survives unpairing
         await hub.shutdown()
     run(scenario())
 
@@ -277,8 +295,8 @@ def test_both_agents_hold_their_own_muse_sessions_side_by_side(tmp_path, native,
     pytest.importorskip("test_link_client", reason="needs the Muse SDK's test fakes")
     from test_link_client import FakeVm, Pipe
 
-    pair(tmp_path, "bob")
-    pair(tmp_path, "pepper")
+    pair(tmp_path, "a1")
+    pair(tmp_path, "a2")
     lookups = []
 
     def fetch(token, api):
@@ -329,7 +347,7 @@ def test_both_agents_hold_their_own_muse_sessions_side_by_side(tmp_path, native,
             await vm.send_frame(ServiceFrame.response(create.stream_id, ApplicationResponse(
                 status=200, body=json.dumps({"session_id": chat_id, "is_thread": True}).encode(), end_body=True)))
         await settle(lambda: all(a["chat"] == "dedicated" for a in native.state()["agents"]))
-        assert hub.agents["bob"].chat_id != hub.agents["pepper"].chat_id
+        assert hub.agents["a1"].chat_id != hub.agents["a2"].chat_id
 
         # Within a second each agent is asked, in a separate housekeeping chat, for its owner's week.
         for name, vm in vms.items():
@@ -339,7 +357,7 @@ def test_both_agents_hold_their_own_muse_sessions_side_by_side(tmp_path, native,
             body = json.loads(ask.value.body)
             agent = hub.agents[name]
             assert ask.value.path == "/chat/stream" and body["session_id"] == agent.sync_chat_id
-            assert agent.sync_chat_id not in (agent.chat_id, hub.agents["bob" if name == "pepper" else "pepper"].sync_chat_id)
+            assert agent.sync_chat_id not in (agent.chat_id, hub.agents["a1" if name == "a2" else "a2"].sync_chat_id)
             assert "hub.calendar.update" in body["message"] and "America/Chicago" in body["message"]
             await vm.send_frame(ServiceFrame.response(ask.stream_id, ApplicationResponse(
                 status=200, body=b'{"accepted":true}', end_body=True)))
@@ -348,24 +366,24 @@ def test_both_agents_hold_their_own_muse_sessions_side_by_side(tmp_path, native,
         # Pepper answers the way an agent does: by calling the command.
         from datetime import datetime, timedelta
         tomorrow = (datetime.now().astimezone() + timedelta(days=1)).strftime("%Y-%m-%d")
-        await vms["pepper"].send_message({
+        await vms["a2"].send_message({
             "method": "link.invoke", "id": "cal-1", "command": "hub.calendar.update", "timeout_ms": 5000,
             "params": {"events": [{"title": "Farmers market", "start": tomorrow, "all_day": True, "calendar": "Home"}]}})
-        answer = await vms["pepper"].next_message()
+        answer = await vms["a2"].next_message()
         assert answer["ok"] is True and answer["payload"] == {"accepted": 1, "skipped": 0}
         await settle(lambda: native.state()["calendar"]["events"])
         shown = native.state()["calendar"]["events"][0]
         assert (shown["title"], shown["calendar"], shown["color"], shown["all_day"]) == (
             "Farmers market", "Home", hub.settings["agents"][1]["color"], True)
         assert native.state()["calendar"]["calendars"] == [
-            {"id": "agent:pepper", "name": "Pepper's calendar", "color": hub.settings["agents"][1]["color"],
+            {"id": "agent:a2", "name": "Pepper's calendar", "color": hub.settings["agents"][1]["color"],
              "source": "agent", "account": ""}]
         assert native.state()["agents"][1]["calendar"]["status"] == "ok"
         assert native.state()["agents"][0]["calendar"]["status"] == "waiting"         # Bob has not answered yet
-        assert json.loads((tmp_path / "agents" / "bob" / "hub_chat.json").read_text())["created"] is True
+        assert json.loads((tmp_path / "agents" / "a1" / "hub_chat.json").read_text())["created"] is True
 
-        bob, pepper = registers["bob"]["params"], registers["pepper"]["params"]
-        assert bob["node_id"] == hub.agents["bob"].identity.node_id != pepper["node_id"]
+        bob, pepper = registers["a1"]["params"], registers["a2"]["params"]
+        assert bob["node_id"] == hub.agents["a1"].identity.node_id != pepper["node_id"]
         assert bob["display_name"] == "Kitchen Hub (Bob)" and pepper["display_name"] == "Kitchen Hub (Pepper)"
         assert bob["model_id"] == "fire-hd8-kitchen-hub"
         assert sorted(bob["commands_v2"]) == [
@@ -377,38 +395,38 @@ def test_both_agents_hold_their_own_muse_sessions_side_by_side(tmp_path, native,
             "hub.view.close", "hub.view.show"]
 
         # A view arrives over the real link the same way, and takes the screen.
-        await vms["pepper"].send_message({
+        await vms["a2"].send_message({
             "method": "link.invoke", "id": "view-1", "command": "hub.view.show", "timeout_ms": 5000,
             "params": {"title": "Shopping", "blocks": [{"type": "checklist", "items": ["Eggs", "Limes"]}]}})
-        answer = await vms["pepper"].next_message()
+        answer = await vms["a2"].next_message()
         assert answer["ok"] is True and answer["payload"]["on_screen"] is True
         await settle(lambda: native.state()["views"])
         assert native.state()["views"][0]["blocks"][0]["items"][1] == {"id": "i2", "text": "Limes", "checked": False}
         assert [e for e in native.events if e["type"] == "navigate"] == [
-            {"type": "navigate", "page": "view", "agent": "pepper", "by": "pepper"}]
-        assert sorted(lookups) == ["dev-bob", "dev-pepper"]
-        assert sorted(urls) == [("wss://noise.example/v1/noise?vm_id=vm-bob", "Bearer vmtok-bob"),
-                                ("wss://noise.example/v1/noise?vm_id=vm-pepper", "Bearer vmtok-pepper")]
+            {"type": "navigate", "page": "view", "agent": "a2", "by": "a2"}]
+        assert sorted(lookups) == ["dev-a1", "dev-a2"]
+        assert sorted(urls) == [("wss://noise.example/v1/noise?vm_id=vm-a1", "Bearer vmtok-a1"),
+                                ("wss://noise.example/v1/noise?vm_id=vm-a2", "Bearer vmtok-a2")]
 
-        await vms["pepper"].send_message({
+        await vms["a2"].send_message({
             "method": "link.invoke", "id": "inv-1", "command": "hub.card.show",
-            "params": {"title": "Practice moved", "text": "Clayton: 5 pm today"}, "timeout_ms": 5000})
-        result = await vms["pepper"].next_message()
+            "params": {"title": "Practice moved", "text": "Sam: 5 pm today"}, "timeout_ms": 5000})
+        result = await vms["a2"].next_message()
         assert result["ok"] is True and result["id"] == "inv-1"
         await settle(lambda: native.state()["feed"])
-        assert (native.state()["feed"][0]["agent"], native.state()["feed"][0]["title"]) == ("pepper", "Practice moved")
+        assert (native.state()["feed"][0]["agent"], native.state()["feed"][0]["title"]) == ("a2", "Practice moved")
 
-        await vms["bob"].send_message({"method": "link.invoke", "id": "inv-2", "command": "system.run",
+        await vms["a1"].send_message({"method": "link.invoke", "id": "inv-2", "command": "system.run",
                                        "params": {"command": "id"}, "timeout_ms": 5000})
-        refused = await vms["bob"].next_message()
+        refused = await vms["a1"].next_message()
         assert refused["ok"] is False
 
         # Muse removes Bob's device: only Bob goes back to unpaired.
-        await vms["bob"].send_message({"type": "evt", "event": "link.unpaired"})
+        await vms["a1"].send_message({"type": "evt", "event": "link.unpaired"})
         await settle(lambda: native.state()["agents"][0]["status"] == "unpaired")
         assert native.state()["agents"][1]["status"] == "online"
-        assert not (tmp_path / "agents" / "bob" / "pairing.json").exists()
-        assert (tmp_path / "agents" / "pepper" / "pairing.json").exists()
+        assert not (tmp_path / "agents" / "a1" / "pairing.json").exists()
+        assert (tmp_path / "agents" / "a2" / "pairing.json").exists()
         await hub.shutdown()
     run(scenario())
 
@@ -433,7 +451,7 @@ class FakeChatSession:
 
 
 def test_hub_conversations_go_to_a_dedicated_chat_that_survives_restarts(tmp_path, native):
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
     threads = []
 
     async def fake_runner(**kw):
@@ -450,15 +468,15 @@ def test_hub_conversations_go_to_a_dedicated_chat_that_survives_restarts(tmp_pat
         hub = make(tmp_path, native, call_runner=fake_runner)
         hub._start_link = lambda agent: None
         await hub.boot()
-        bob = hub.agents["bob"]
+        bob = hub.agents["a1"]
         await settle()
         assert native.state()["agents"][0]["chat"] == "pending"
         session = FakeChatSession(exists=False)
-        await hub.ensure_chat("bob", session)
+        await hub.ensure_chat("a1", session)
         assert session.sent == [(core_module.CHAT_INTRO, bob.chat_id)]      # created by its first message
         await settle(lambda: native.state()["agents"][0]["chat"] == "dedicated")
         again = FakeChatSession(exists=True)
-        await hub.ensure_chat("bob", again)
+        await hub.ensure_chat("a1", again)
         assert again.sent == []                                               # never re-created
         await talk(hub)
         assert threads == [bob.chat_id]
@@ -471,8 +489,8 @@ def test_hub_conversations_go_to_a_dedicated_chat_that_survives_restarts(tmp_pat
         hub = make(tmp_path, native, call_runner=fake_runner)
         hub._start_link = lambda agent: None
         await hub.boot()
-        assert hub.agents["bob"].chat_id == chat_id and hub.agents["bob"].chat == "dedicated"
-        assert hub.agents["pepper"].chat_id != chat_id                         # one chat per agent
+        assert hub.agents["a1"].chat_id == chat_id and hub.agents["a1"].chat == "dedicated"
+        assert hub.agents["a2"].chat_id != chat_id                         # one chat per agent
         await talk(hub)                       # before this run's session has even connected
         assert threads == [chat_id, chat_id]
         await hub.shutdown()
@@ -481,7 +499,7 @@ def test_hub_conversations_go_to_a_dedicated_chat_that_survives_restarts(tmp_pat
 
 def test_a_refused_hub_chat_is_reported_and_falls_back_to_the_main_chat_once(tmp_path, native):
     from musegadget.link_client import HttpStreamError
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
     attempts = []
 
     async def picky_runner(**kw):
@@ -495,8 +513,8 @@ def test_a_refused_hub_chat_is_reported_and_falls_back_to_the_main_chat_once(tmp
         hub = make(tmp_path, native, call_runner=picky_runner)
         hub._start_link = lambda agent: None
         await hub.boot()
-        bob = hub.agents["bob"]
-        await hub.ensure_chat("bob", FakeChatSession(exists=True))
+        bob = hub.agents["a1"]
+        await hub.ensure_chat("a1", FakeChatSession(exists=True))
         hub.on_wake("hey bob")
         await settle(lambda: hub.call is not None)
         await settle(lambda: hub.call is None)
@@ -512,20 +530,20 @@ def test_a_refused_hub_chat_is_reported_and_falls_back_to_the_main_chat_once(tmp
         other = make(tmp_path, native, call_runner=picky_runner)  # remembered across a restart
         other._start_link = lambda agent: None
         await other.boot()
-        assert other.agents["bob"].chat == "main"
+        assert other.agents["a1"].chat == "main"
         # Muse refusing the chat lookup itself is reported the same way.
-        await other.ensure_chat("pepper", FakeChatSession(lookup_error=HttpStreamError(403, "/chat/subscribe")))
-        assert other.agents["pepper"].chat == "main"
+        await other.ensure_chat("a2", FakeChatSession(lookup_error=HttpStreamError(403, "/chat/subscribe")))
+        assert other.agents["a2"].chat == "main"
         # A network blip is not a refusal.
-        other.agents["pepper"].chat_refused = False
-        await other.ensure_chat("pepper", FakeChatSession(lookup_error=TimeoutError()))
-        assert other.agents["pepper"].chat == "pending"
+        other.agents["a2"].chat_refused = False
+        await other.ensure_chat("a2", FakeChatSession(lookup_error=TimeoutError()))
+        assert other.agents["a2"].chat == "pending"
         await other.shutdown()
     run(scenario())
 
 
 def test_a_headline_opens_in_the_reader_only_if_the_hub_put_it_on_screen(tmp_path, native):
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
 
     async def never_ends(**kw):
         kw["view"].ready()
@@ -581,7 +599,7 @@ def test_restoring_recommended_feeds_replaces_an_edited_list(tmp_path, native):
 
 
 def test_a_noisy_room_gates_the_conversation_microphone(tmp_path, native):
-    pair(tmp_path, "bob")
+    pair(tmp_path, "a1")
     seen = []
 
     async def runner(**kw):
@@ -602,5 +620,39 @@ def test_a_noisy_room_gates_the_conversation_microphone(tmp_path, native):
             hub._end_call()
             await settle(lambda: hub.call is None)
         assert seen == [0, 0, 1440, 2500]
+        await hub.shutdown()
+    run(scenario())
+
+
+def test_with_no_location_set_there_is_no_weather_and_a_typed_place_is_looked_up(tmp_path, native, monkeypatch):
+    fetched, looked_up = [], []
+    monkeypatch.setattr(core_module.feeds, "fetch_weather", lambda place, unit, now: fetched.append(place) or {
+        "location": place["name"], "unit": unit, "temp": 61})
+    monkeypatch.setattr(core_module.feeds, "geocode", lambda name: looked_up.append(name) or (
+        {"name": name, "lat": 40.5, "lon": -90.25} if name == "Ridgeview" else None))
+
+    async def scenario():
+        hub = Hub(tmp_path, tmp_path / "import", "America/Chicago", native, fetch_feeds=False)
+        await hub.boot()
+        await hub._load_weather()
+        await settle()
+        assert hub.weather is None and fetched == [] and native.state()["weather"] is None
+        assert native.state()["settings"]["location"] == {"name": "", "lat": None, "lon": None}
+        assert (await asyncio.to_thread(HubExecutor(hub, "a1").run, "hub.status", {}))["payload"][
+            "settings"]["location"] == "not set"
+
+        # A place nobody can find: the person is told, and the weather page stays as it is.
+        hub._save_settings({**hub.settings, "location": {"name": "Nowhereville", "lat": None, "lon": None}})
+        await settle(lambda: "Could not find Nowhereville" in " ".join(native.toasts()))
+        await hub._load_weather()
+        assert hub.weather is None and fetched == [] and looked_up.count("Nowhereville") >= 2   # tried again later
+
+        # A place that is found is saved with its coordinates, and the weather follows.
+        said = await asyncio.to_thread(HubExecutor(hub, "a1").run, "hub.settings.set", {"location": "Ridgeview"})
+        assert said["ok"], said
+        await settle(lambda: hub.settings["location"]["lat"] == 40.5)
+        assert settings_store.load(tmp_path)["location"] == {"name": "Ridgeview", "lat": 40.5, "lon": -90.25}
+        await hub._load_weather()
+        assert fetched[-1]["lat"] == 40.5 and hub.weather["location"] == "Ridgeview"
         await hub.shutdown()
     run(scenario())

@@ -287,7 +287,7 @@ async function main() {
   /* The Music page of the web player in its four states (from the real core's snapshots), at both tablet sizes: a screenshot of each, and
    * a check that the now playing part and the browser part fit the screen side by side (stacked in portrait) without overlap or clipping. */
   const LIST = { type: 'music_list', for: 'library', query: '', status: 'ok', sections: [
-    { title: 'Played recently', items: ['Stick Season', 'Northern Attitude', 'Everywhere, Everything', 'Orange Juice', 'Paradise', 'Call Your Mom', 'Dial Drunk'].map((t, i) => ({ item: 'songs:10' + i, kind: 'song', title: t, sub: 'Noah Kahan', art_id: '' })) },
+    { title: 'Played recently', items: ['Paper Boats', 'Low Season', 'Glass Hours', 'Orange Light', 'Long Way Round', 'Quiet Rooms', 'Night Ferry'].map((t, i) => ({ item: 'songs:10' + i, kind: 'song', title: t, sub: 'The Lanterns', art_id: '' })) },
     { title: 'Your playlists', items: [{ item: 'library-playlists:p.kitchen', kind: 'playlist', title: 'Kitchen mix', sub: '', art_id: '' }] }] };
   for (const name of ['music_web_starting', 'music_web_signed_out', 'music_web_ready', 'music_web_playing']) {
     if (!dump[name]) { check(false, `${name}: snapshot present`); continue; }
@@ -377,7 +377,7 @@ async function main() {
    * undone commit with its why (and long values), at both tablet sizes, audited and photographed. */
   {
     const SHA = '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b';
-    const base = { enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'live', sha: SHA, message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera', at_ms: Date.now() - 5 * 60000, previous: true, checked_ms: Date.now() - 2 * 60000, problem: '', last_bad: null };
+    const base = { enabled: true, repo: 'example/muse-hub', branch: 'main', state: 'live', sha: SHA, message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera', at_ms: Date.now() - 5 * 60000, previous: true, checked_ms: Date.now() - 2 * 60000, problem: '', last_bad: null };
     const bad = { sha: '9d41e07c2b8a5f3e6d1c0b9a8f7e6d5c4b3a2f1e', message: 'Add a faster weather refresh', author: 'Jo Park', why: 'AttributeError: module hubcore.weather has no attribute fetch_now\nhubcore/api.py:41' };
     const LIVES = {
       running: base,

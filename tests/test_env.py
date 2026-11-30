@@ -20,13 +20,13 @@ def test_each_task_and_its_worker_threads_see_their_own_state_dir(tmp_path):
         return config.load_json(config.PAIRING_FILE)["who"], in_thread["who"], config.state_dir()
 
     async def scenario():
-        return await asyncio.gather(asyncio.create_task(agent("bob")),
-                                    asyncio.create_task(agent("pepper")))
+        return await asyncio.gather(asyncio.create_task(agent("a1")),
+                                    asyncio.create_task(agent("a2")))
 
     bob, pepper = asyncio.run(scenario())
-    assert bob == ("bob", "bob", tmp_path / "bob")
-    assert pepper == ("pepper", "pepper", tmp_path / "pepper")
-    assert (tmp_path / "bob" / "pairing.json").exists() and (tmp_path / "pepper" / "pairing.json").exists()
+    assert bob == ("a1", "a1", tmp_path / "a1")
+    assert pepper == ("a2", "a2", tmp_path / "a2")
+    assert (tmp_path / "a1" / "pairing.json").exists() and (tmp_path / "a2" / "pairing.json").exists()
 
 
 def test_outside_an_agent_the_sdk_default_still_applies(monkeypatch, tmp_path):

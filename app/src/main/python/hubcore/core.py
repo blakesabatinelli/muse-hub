@@ -21,7 +21,7 @@ from pathlib import Path
 from musegadget import config, identity, tls
 from musegadget.link_client import HttpStreamError, RequestRejected, acknowledgement
 
-from hubcore import __version__, agent_calendar, env, feeds, settings as settings_store, views
+from hubcore import __version__, agent_calendar, env, feeds, migrate, settings as settings_store, views
 from hubcore.calls import CallView, HubAudio, auto_threshold, run_call
 from hubcore.commands import GUIDE, MODEL_ID, MODEL_NAME, HubExecutor
 from hubcore.control import HOUSE_FILE, TILE_SLOTS, TILES_FILE, AgentControl
@@ -158,6 +158,7 @@ class Hub(AgentControl):
                  fetch_feeds: bool = True, call_runner=run_call) -> None:
         self.files = Path(files_dir)
         self.import_dir = Path(import_dir)
+        migrate.run(self.files)         # an older install's agent ids, before anything reads state
         self.native = native
         self._fetch_feeds = fetch_feeds
         self._call_runner = call_runner
@@ -633,7 +634,7 @@ class Hub(AgentControl):
         agent = self.agents.get(agent_id)
         if agent is None:
             return
-        problem = import_pairing(self.import_dir / agent_id, agent.directory)
+        problem = import_pairing(migrate.import_source(self.import_dir, agent_id), agent.directory)
         if problem:
             self._toast(problem, "error")
             return
@@ -811,6 +812,24 @@ class Hub(AgentControl):
 
     async def _load_weather(self) -> None:
         location, unit = self.settings["location"], self.settings["unit"]
+        if location["lat"] is None or location["lon"] is None:
+            # A place that was typed but never found (offline at the time) is looked up again here.
+            found = None
+            if location["name"]:
+                try:
+                    found = await asyncio.to_thread(feeds.geocode, location["name"])
+                except Exception:
+                    found = None
+                if found is not None and self.settings["location"]["name"] == location["name"]:
+                    self.settings = {**self.settings, "location": found}
+                    settings_store.save(self.files, self.settings)
+                    location = found
+            if found is None:
+                self.weather = None         # no place set, or not found yet: the weather page says so
+                if location["name"]:
+                    self._due["weather"] = time.monotonic() + 120
+                self._changed()
+                return
         try:
             self.weather = await asyncio.to_thread(feeds.fetch_weather, location, unit, now_ms())
         except Exception as exc:
@@ -972,7 +991,7 @@ class Hub(AgentControl):
         if cleaned["wake_sensitivity"] != previous["wake_sensitivity"]:
             self.native.wakeSensitivity(cleaned["wake_sensitivity"])
         old, new = previous["location"], cleaned["location"]
-        if new["name"] != old["name"] and (new["lat"], new["lon"]) == (old["lat"], old["lon"]):
+        if new["name"] and new["name"] != old["name"] and (new["lat"], new["lon"]) == (old["lat"], old["lon"]):
             task = asyncio.create_task(self._geocode(new["name"]))
             self._tasks.append(task)
         for spec in cleaned["agents"]:

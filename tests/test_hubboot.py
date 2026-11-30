@@ -18,6 +18,7 @@ import pytest
 import hubboot
 from hubboot import boot, fetch, store, tree, update
 from hubcore import api as api_module, core as core_module
+from musegadget import config
 from test_control import boot as boot_hub, call, events, ui
 from test_agent_calendar import connect
 from test_core import run, settle
@@ -1167,9 +1168,9 @@ def test_the_state_says_null_when_hubboot_is_absent_or_misbehaves(tmp_path, nati
         hub._changed()
         await settle()
         assert native.state()["live"] is None
-        status = (await call(hub, "bob", "hub.status"))["payload"]
+        status = (await call(hub, "a1", "hub.status"))["payload"]
         assert status["code"] == {"running": "factory", "state": "factory", "last_bad": None}
-        refused = await call(hub, "bob", "hub.update.now")
+        refused = await call(hub, "a1", "hub.update.now")
         assert not refused["ok"] and "not available" in refused["error"]
         ui(hub, cmd="live", action="check")
         await settle()
@@ -1200,15 +1201,15 @@ def test_the_live_command_passes_only_the_five_actions_to_hubboot(tmp_path, nati
 def test_hub_update_now_checks_at_once_and_says_what_runs(tmp_path, native, stub):
     async def scenario():
         hub, _, _ = await boot_hub(tmp_path, native)
-        assert (await call(hub, "bob", "hub.update.now")) == {"ok": True, "payload": {"checking": True, "running": "aaaaaaa"}}
+        assert (await call(hub, "a1", "hub.update.now")) == {"ok": True, "payload": {"checking": True, "running": "aaaaaaa"}}
         assert stub.requests == ["check"]
         stub.value = {**LIVE, "state": "factory", "sha": ""}
-        assert (await call(hub, "pepper", "hub.update.now"))["payload"] == {"checking": True, "running": "factory"}
+        assert (await call(hub, "a2", "hub.update.now"))["payload"] == {"checking": True, "running": "factory"}
         stub.value = {**LIVE, "problem": "no_token"}
-        refused = await call(hub, "bob", "hub.update.now")
+        refused = await call(hub, "a1", "hub.update.now")
         assert not refused["ok"] and "no repository token" in refused["error"]
         stub.value = {**LIVE, "enabled": False}
-        refused = await call(hub, "bob", "hub.update.now")
+        refused = await call(hub, "a1", "hub.update.now")
         assert not refused["ok"] and "switched off" in refused["error"]
         assert stub.requests == ["check", "check"]
         await hub.shutdown()
@@ -1221,7 +1222,7 @@ def test_hub_status_carries_what_code_is_running(tmp_path, native, stub):
         stub.value = {**LIVE, "last_bad": UNDONE}
         hub.tick()
         await settle()
-        code = (await call(hub, "bob", "hub.status"))["payload"]["code"]
+        code = (await call(hub, "a1", "hub.status"))["payload"]["code"]
         assert code == {"running": "aaaaaaa", "state": "live", "last_bad": {
             "sha": "bbbbbbb", "message": "Wider clock", "author": "Bob", "why": UNDONE["why"]}}
         await hub.shutdown()
@@ -1277,22 +1278,22 @@ def test_an_undone_commit_is_toasted_and_both_agents_are_told_in_the_hub_chat(tm
         hub, _, sessions = await boot_hub(tmp_path, native)
         stub.value = {**LIVE, "state": "factory", "sha": "", "last_bad": UNDONE}
         hub.tick()
-        await settle(lambda: sessions["bob"].sent and sessions["pepper"].sent)
+        await settle(lambda: sessions["a1"].sent and sessions["a2"].sent)
         assert [e for e in events(native, "toast")] == [
             {"type": "toast", "text": "An update by Bob did not start and was undone", "level": "error"}]
         line = ('Kitchen hub: the commit bbbbbbb "Wider clock" by Bob was undone on this hub. '
                 'ImportError: no module named x (hubcore/api.py:3). Fix it before pushing again.')
-        assert [m for m, _ in sessions["bob"].sent] == [line] and [m for m, _ in sessions["pepper"].sent] == [line]
+        assert [m for m, _ in sessions["a1"].sent] == [line] and [m for m, _ in sessions["a2"].sent] == [line]
         for _ in range(3):                                            # not again, and not after a restart either
             hub.tick()
         await settle()
-        assert len(sessions["bob"].sent) == 1 and len(native.toasts()) == 1
+        assert len(sessions["a1"].sent) == 1 and len(native.toasts()) == 1
         await hub.shutdown()
         native2 = type(native)()
         hub2, _, sessions2 = await boot_hub(tmp_path, native2)
         hub2.tick()
         await settle()
-        assert native2.toasts() == [] and sessions2["bob"].sent == []
+        assert native2.toasts() == [] and sessions2["a1"].sent == []
         await hub2.shutdown()
     run(scenario())
 
@@ -1300,26 +1301,26 @@ def test_an_undone_commit_is_toasted_and_both_agents_are_told_in_the_hub_chat(tm
 def test_the_undone_message_waits_for_a_conversation_to_end_and_for_an_agent_to_connect(tmp_path, native, stub):
     async def scenario():
         hub, _, sessions = await boot_hub(tmp_path, native)
-        hub.call = {"agent": "bob", "view": types.SimpleNamespace(phase="listening", caption=""), "since": 0}
+        hub.call = {"agent": "a1", "view": types.SimpleNamespace(phase="listening", caption=""), "since": 0}
         stub.value = {**LIVE, "state": "factory", "sha": "", "last_bad": UNDONE}
         hub.tick()
         await settle()
         assert len(native.toasts()) == 1                              # the screen says it at once
-        assert sessions["bob"].sent == [] and sessions["pepper"].sent == []
+        assert sessions["a1"].sent == [] and sessions["a2"].sent == []
         hub.call = None
-        hub.agents["pepper"].link = None                              # one agent is not connected yet
+        hub.agents["a2"].link = None                              # one agent is not connected yet
         from test_core import pair
-        pair(tmp_path, "pepper")                                      # but it is paired, so it will be
+        pair(tmp_path, "a2")                                      # but it is paired, so it will be
         hub.tick()
-        await settle(lambda: sessions["bob"].sent)
-        assert len(sessions["bob"].sent) == 1 and sessions["pepper"].sent == []
-        connect(hub, "pepper", sessions["pepper"])
+        await settle(lambda: sessions["a1"].sent)
+        assert len(sessions["a1"].sent) == 1 and sessions["a2"].sent == []
+        connect(hub, "a2", sessions["a2"])
         hub.tick()
-        await settle(lambda: sessions["pepper"].sent)
-        assert len(sessions["pepper"].sent) == 1 and hub._live_tell is None
+        await settle(lambda: sessions["a2"].sent)
+        assert len(sessions["a2"].sent) == 1 and hub._live_tell is None
         hub.tick()
         await settle()
-        assert len(sessions["bob"].sent) == 1 and len(sessions["pepper"].sent) == 1
+        assert len(sessions["a1"].sent) == 1 and len(sessions["a2"].sent) == 1
         await hub.shutdown()
     run(scenario())
 
@@ -1327,11 +1328,12 @@ def test_the_undone_message_waits_for_a_conversation_to_end_and_for_an_agent_to_
 def test_an_unpaired_agent_is_not_waited_for(tmp_path, native, stub):
     async def scenario():
         hub, _, sessions = await boot_hub(tmp_path, native)
-        hub.agents["pepper"].link = None
+        hub.agents["a2"].link = None
+        config.delete_json(config.PAIRING_FILE, hub.agents["a2"].directory)      # never paired
         stub.value = {**LIVE, "state": "factory", "sha": "", "last_bad": UNDONE}
         hub.tick()
-        await settle(lambda: sessions["bob"].sent)
-        assert hub._live_tell is None and sessions["pepper"].sent == []
+        await settle(lambda: sessions["a1"].sent)
+        assert hub._live_tell is None and sessions["a2"].sent == []
         await hub.shutdown()
     run(scenario())
 
@@ -1341,10 +1343,10 @@ def test_the_api_reports_busy_during_a_conversation_or_a_pairing(tmp_path, nativ
         hub, _, _ = await boot_hub(tmp_path, native)
         monkeypatch.setattr(api_module, "_hub", hub)
         assert api_module.busy() is False and hub.busy() is False
-        hub.call = {"agent": "bob"}
+        hub.call = {"agent": "a1"}
         assert api_module.busy() is True
         hub.call = None
-        hub.pairing = {"agent": "bob"}
+        hub.pairing = {"agent": "a1"}
         assert api_module.busy() is True
         hub.pairing = None
         monkeypatch.setattr(api_module, "_hub", None)

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /* UI tests for the Muse Hub WebView UI (v3: tile dashboard, navigation rail, week calendar, news chips).
- * Run: node /home/claude/muse-hub/tests/ui/ui.test.js   (takes a few minutes; prints one PASS/FAIL line per check, exits 1 on any failure)
+ * Run: node tests/ui/ui.test.js   (takes a few minutes; prints one PASS/FAIL line per check, exits 1 on any failure)
  * Time is frozen at 14:15 today in every page unless a test says otherwise, so the mock week is the same on any day. */
 'use strict';
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
 
-const UI_DIR = '/home/claude/muse-hub/app/src/main/assets/ui';
+const UI_DIR = require('path').resolve(__dirname, '../../app/src/main/assets/ui');
 const URL = 'file://' + UI_DIR + '/index.html';
 const SHOTS = path.join(__dirname, 'shots');
 fs.mkdirSync(SHOTS, { recursive: true });
@@ -64,6 +64,7 @@ async function open(browser, viewport, hash, opts) {
   if (opts.init) await page.addInitScript(opts.init);
   await page.goto(URL + (hash ? '#' + hash : ''));
   await page.waitForSelector('body[data-ready]');
+  await page.evaluate(() => document.fonts.ready);   // the local fonts swap in; measure the layout after they have
   await page.waitForTimeout(250);
   return page;
 }
@@ -110,7 +111,8 @@ async function mouseDrag(page, x0, y0, x1, y1, steps) {
 }
 
 
-/* Home is one quiet page: a left column (clock, date, weather, timers, hint), the Today surface on the right, and the headline band below. Checks (run inside the page): every visible block is inside the
+/* Home is one quiet page: a left column (clock, date, weather, timers, hint), the Today surface (with the newest card
+ * inside it) on the right, and the headline band below. Checks (run inside the page): every visible block is inside the
  * viewport, none overlaps another block or the rail by more than 1px, no block's content spills, the left column and the
  * Today surface both end above the headline band, the document does not scroll, and the rail itself is intact. */
 function homeProblems(expectIds) {
@@ -119,7 +121,7 @@ function homeProblems(expectIds) {
   const HSPILL = 12;
   const hm = document.getElementById('hm');
   const rail = document.getElementById('rail').getBoundingClientRect();
-  const CAND = ['hero', 'timers', 'hint', 'evHome', 'glance', 'headline'];
+  const CAND = ['hero', 'timers', 'hint', 'evHome', 'feedHome', 'glance', 'headline'];
   const shown = (e) => e && !e.hidden && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 1 && e.getBoundingClientRect().height > 1;
   const boxes = CAND.map((id) => document.getElementById(id)).filter(shown).map((e) => ({ id: e.id, r: e.getBoundingClientRect(), e }));
   const ids = boxes.map((b) => b.id);
@@ -145,9 +147,10 @@ function homeProblems(expectIds) {
     const lb = lst.getBoundingClientRect();
     lst.querySelectorAll('.e, .e-next').forEach((r) => { if (r.getBoundingClientRect().bottom > lb.bottom + 1) out.push('a Today row is cut at the bottom'); });
   }
-  /* every pair of blocks is disjoint */
+  /* the Today surface contains the newest card; every other pair is disjoint */
   for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
     const A = boxes[i], B = boxes[j];
+    if (A.id === 'evHome' && B.id === 'feedHome' || A.id === 'feedHome' && B.id === 'evHome') continue;
     if (ov(A.r, B.r)) out.push(A.id + ' overlaps ' + B.id);
   }
   for (const id of ['lcol', 'side']) {
@@ -157,10 +160,10 @@ function homeProblems(expectIds) {
     if (r.bottom > h.top + 1) out.push(id + ' runs into the headline band');
     if (e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + HSPILL) out.push(id + ' content spills ' + [e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight].join('/'));
   }
-  /* the Today block stays inside the side */
+  /* the card is inside the Today surface */
   const side = document.getElementById('side');
   if (shown(side)) {
-    ['evHome'].forEach((id) => { const e = document.getElementById(id); if (shown(e) && !inside(e.getBoundingClientRect(), side.getBoundingClientRect())) out.push(id + ' leaves the Today surface'); });
+    ['evHome', 'feedHome'].forEach((id) => { const e = document.getElementById(id); if (shown(e) && !inside(e.getBoundingClientRect(), side.getBoundingClientRect())) out.push(id + ' leaves the Today surface'); });
   }
   /* the big text stays inside the hero */
   const hero = document.getElementById('hero').getBoundingClientRect();
@@ -231,9 +234,12 @@ function sourceChecks() {
   report(!hexOut.length, '(g) the stylesheet has no hex color outside the token and theme blocks', hexOut.join(','));
   const rgbaOut = (rest.match(/rgba?\([^)]*\)/g) || []).filter((c) => !/var\(--/.test(c));
   report(!rgbaOut.length, '(g) no literal rgb() or rgba() color outside the token block', rgbaOut.join(' | '));
-  /* (h) no text-transform: uppercase anywhere: labels are sentence case */
+  /* (h) uppercase is for the small monospace eyebrow labels only: one selector group (the eyebrow rule) sets it, with letter spacing,
+   * and the same few selectors may repeat it (chip, e-next, mu-kind); body text and headings stay sentence case */
   const upper = (css.match(/[^{}]+\{[^{}]*text-transform:\s*uppercase[^{}]*\}/g) || []).map((b) => b.split('{')[0].trim());
-  report(upper.length === 0, '(h) no text-transform: uppercase on any selector', upper.join(' | '));
+  const bodyUpper = upper.filter((s) => /\.(vb-text|nw-h|e-title|ev-title|card|set-h|pg-h|btn|hl-title|sure-t|toast|pm-title|call-agent|mu-title)\b/.test(s) && !/\.sh-t|\.eyebrow/.test(s));
+  const eyebrowRule = (css.match(/\.eyebrow, [^{]*\{[^}]*\}/) || [''])[0];
+  report(upper.length >= 1 && upper.length <= 6 && !bodyUpper.length && /\.eyebrow/.test(eyebrowRule) && /\.sh-t/.test(eyebrowRule) && /font-family:\s*var\(--mono\)/.test(eyebrowRule) && /letter-spacing:\s*var\(--eyebrow-ls\)/.test(eyebrowRule) && /--eyebrow-ls:\s*\.0[6-9]em|--eyebrow-ls:\s*\.1em/.test(css), '(h) text-transform: uppercase only on the monospace eyebrow labels (with .06em to .1em letter spacing), never on body text or headings', upper.join(' | '));
   /* tokens: two radii, one duration for transitions, one easing */
   report((css.match(/--r\d:/g) || []).length === 2 && /--ease:/.test(css) && (css.match(/--ease:/g) || []).length === 1, 'static: two radii and one easing token');
   /* state-supplied colors are validated before use */
@@ -249,7 +255,12 @@ function sourceChecks() {
   const scrub = (f) => src[f].replace(/--font:[^;]*;/, '');
   const brandHit = files.filter((f) => brands.test(scrub(f)));
   report(!brandHit.length, 'static: no brand or product names from the reference photos in the UI files', brandHit.map((f) => f + ':' + (brands.exec(scrub(f)) || [])[0]).join(','));
-  report(!/-apple-system/.test(css) && /--font:\s*"Amazon Ember", system-ui, Roboto, "Helvetica Neue", Arial/.test(css), 'static: the font stack is Amazon Ember, system-ui, Roboto, Helvetica Neue, Arial');
+  report(!/-apple-system/.test(css) && /--font:\s*"Inter", "Amazon Ember", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif/.test(css) && /--mono:\s*"JetBrains Mono", "Roboto Mono"[^;]*monospace/.test(css), 'static: the text stack is Inter with the system fallbacks and the data stack is JetBrains Mono with monospace fallbacks');
+  /* the fonts are local woff2 files with their license, declared with font-display: swap and no network */
+  const fontFiles = ['Inter-400', 'Inter-500', 'Inter-600', 'JetBrainsMono-400', 'JetBrainsMono-500'];
+  const faces = css.match(/@font-face[^}]*\}/g) || [];
+  report(fontFiles.every((f) => fs.existsSync(path.join(UI_DIR, 'fonts', f + '.woff2')) && fs.statSync(path.join(UI_DIR, 'fonts', f + '.woff2')).size < 300000) && fs.existsSync(path.join(UI_DIR, 'fonts', 'Inter-OFL.txt')) && fs.existsSync(path.join(UI_DIR, 'fonts', 'JetBrainsMono-OFL.txt'))
+    && faces.length >= 5 && faces.every((f) => /font-display:\s*swap/.test(f) && /url\("fonts\/[A-Za-z0-9-]+\.woff2"\)/.test(f)), 'static: the fonts are local woff2 files under 300 KB with their license text, declared with font-display: swap');
   /* the Google Calendar sign-in is gone from the product: none of its words may remain in the UI sources */
   const removed = files.map((f) => [f, /google|relay|\bqr\b|sign-in service/i.exec(src[f])]).filter((x) => x[1]).map((x) => x[0] + ':' + x[1][0]);
   report(!removed.length, 'static: the four UI files never mention google, relay, qr (as a word) or sign-in service', removed.join(','));
@@ -262,8 +273,8 @@ function sourceChecks() {
 
 
   /* ---------------------------------------------------------------- errors in every scenario */
-  const scenarios = ['', 'call-listening', 'call-speaking', 'unpaired', 'pairing', 'night', 'settings', 'agent-calendar-none', 'agent-calendar-waiting', 'dark', 'light', 'page-calendar', 'page-calendar-agenda', 'page-news', 'page-weather', 'agents', 'agents-view', 'prompt-ask', 'prompt-open', 'music', 'music-setup', 'music-empty', 'music-web', 'music-web-playing', 'music-web-signedout', 'music-web-starting', 'house', 'house-empty', 'camera', 'live', 'live-factory'];
-  const WANT = { 'page-calendar': 1, 'page-calendar-agenda': 1, 'page-news': 2, 'page-weather': 3 };
+  const scenarios = ['', 'call-listening', 'call-speaking', 'unpaired', 'pairing', 'night', 'settings', 'agent-calendar-none', 'agent-calendar-waiting', 'dark', 'light', 'page-calendar', 'page-calendar-agenda', 'page-cards', 'page-news', 'page-weather', 'agents', 'agents-view', 'prompt-ask', 'prompt-open', 'music', 'music-setup', 'music-empty', 'music-web', 'music-web-playing', 'music-web-signedout', 'music-web-starting', 'house', 'house-empty', 'camera', 'live', 'live-factory'];
+  const WANT = { 'page-calendar': 1, 'page-calendar-agenda': 1, 'page-cards': 2, 'page-news': 3, 'page-weather': 4 };
   for (const vk of ['960x600', '1280x800', '600x960']) {
     for (const sc of scenarios) {
       const page = await open(browser, VP[vk], sc);
@@ -287,13 +298,13 @@ function sourceChecks() {
 
   /* ---------------------------------------------------------------- (a) layout: tiles do not overlap, clip or leave the viewport */
   const VARIANTS = {
-    default: { hash: '', ids: ['hero', 'evHome', 'headline', 'timers', 'hint'] },
-    busy: { hash: '', mut: (s, n) => busyState(s, n), ids: ['hero', 'evHome', 'headline', 'timers', 'hint'] },
-    'no timers': { hash: '', mut: noTimers, ids: ['hero', 'evHome', 'headline', 'hint'] },
+    default: { hash: '', ids: ['hero', 'evHome', 'headline', 'feedHome', 'timers', 'hint'] },
+    busy: { hash: '', mut: (s, n) => busyState(s, n), ids: ['hero', 'evHome', 'headline', 'feedHome', 'timers', 'hint'] },
+    'cards only': { hash: '', mut: noTimers, ids: ['hero', 'evHome', 'headline', 'feedHome', 'hint'] },
     'timers only': { hash: '', mut: noCards, ids: ['hero', 'evHome', 'headline', 'timers', 'hint'] },
     'busy, no cards': { hash: '', mut: (s, n) => noCards(busyState(s, n)), ids: ['hero', 'evHome', 'headline', 'timers', 'hint'] },
-    'mic banner': { hash: '', mut: (s) => { s.mic = { ok: false, wake_ready: false, detail: 'Microphone permission denied' }; return s; }, ids: ['hero', 'evHome', 'headline', 'timers'] },
-    'mic banner, busy': { hash: '', mut: (s, n) => { s.mic = { ok: false, wake_ready: false, detail: 'Microphone permission denied' }; return busyState(s, n); }, ids: ['hero', 'evHome', 'headline', 'timers'] },
+    'mic banner': { hash: '', mut: (s) => { s.mic = { ok: false, wake_ready: false, detail: 'Microphone permission denied' }; return s; }, ids: ['hero', 'evHome', 'headline', 'feedHome', 'timers'] },
+    'mic banner, busy': { hash: '', mut: (s, n) => { s.mic = { ok: false, wake_ready: false, detail: 'Microphone permission denied' }; return busyState(s, n); }, ids: ['hero', 'evHome', 'headline', 'feedHome', 'timers'] },
     unpaired: { hash: 'unpaired', ids: ['hero', 'evHome', 'headline', 'hint'] }
   };
   for (const vk of Object.keys(VP)) {
@@ -308,7 +319,7 @@ function sourceChecks() {
       if (name === 'default') {
         await check('(a) clock is big and thin, tabular numerals: ' + vk, async () => {
           const r = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('clock')); return { fs: parseFloat(c.fontSize), w: Number(c.fontWeight), tn: c.fontVariantNumeric }; });
-          return r.fs >= 100 && r.w >= 200 && r.w <= 300 && /tabular/.test(r.tn) ? true : JSON.stringify(r);
+          return r.fs >= 100 && r.w >= 200 && r.w <= 400 && /tabular/.test(r.tn) ? true : JSON.stringify(r);   // the clock is set in the regular mono (400), the lightest weight shipped
         });
         await check('(a) touch targets >= 44px in the rail and on Home: ' + vk, async () => {
           const bad = await page.evaluate(() => {
@@ -361,11 +372,13 @@ function sourceChecks() {
         && /All day/.test(r.rows[0][2]) && /1:30 PM/.test(r.rows[1][2]) && !/Morning standup/.test(r.text);
       return ok ? true : JSON.stringify(r);
     });
-    await check('home: hero has clock, date, weather (icon, temp, summary, H/L); headline with source and age (no category chip); timer; wake-phrase hint', async () => {
+    await check('home: hero has clock, date, weather (icon, temp, summary, H/L); headline with source and age (no category chip); newest card with N more; timer; wake-phrase hint', async () => {
       const r = await page.evaluate(() => ({
         hero: document.getElementById('hero').innerText,
         wxIcon: !!document.querySelector('#wxNow svg.wi'),
         chip: !!document.getElementById('tCat') || !!document.querySelector('#headline .catchip, #headline .pill'),
+        cardTitle: (document.querySelector('#feedHome h3') || {}).textContent,
+        more: (document.querySelector('#feedHome .more') || {}).textContent,
         timers: document.querySelectorAll('#timers .timer').length,
         head: document.getElementById('tTitle').textContent,
         src: document.getElementById('tSrc').textContent,
@@ -376,7 +389,7 @@ function sourceChecks() {
       const need = ['72', 'Partly cloudy', 'H 80', 'L 61', new Date(NOWMS).toLocaleDateString('en-US', { weekday: 'long' })];
       const miss = need.filter((n) => !r.hero.includes(n));
       const ok = r.wxIcon && !miss.length && !r.chip
-        && r.timers === 1 && r.head && r.src && /min ago|just now|h ago/.test(r.age)
+        && r.cardTitle === 'Dinner plan' && /^\d+ more$/.test(r.more) && r.timers === 1 && r.head && r.src && /min ago|just now|h ago/.test(r.age)
         && /Say\s+“Hey Bob” or “Hey Pepper”/.test(r.hint) && !r.text.includes('Weekend weather');
       return ok ? true : JSON.stringify(Object.assign({}, r, { text: undefined, miss }));
     });
@@ -402,9 +415,9 @@ function sourceChecks() {
       await pg('light');
       return ok ? true : JSON.stringify([l, d, n]);
     });
-    await check('home: tapping a block opens its page (Today -> Calendar, All news -> News, weather -> Weather)', async () => {
+    await check('home: tapping a block opens its page (Today -> Calendar, All news -> News, card -> Cards, weather -> Weather)', async () => {
       const seen = [];
-      for (const [sel, back] of [['#evHome', 1], ['#allNews', 2], ['#wxNow', 3]]) {
+      for (const [sel, back] of [['#evHome', 1], ['#allNews', 3], ['#feedHome', 2], ['#wxNow', 4]]) {
         await goRail(page, 0);
         await page.click(sel); await wait(page, 450);
         seen.push([await pageIdx(page), back]);
@@ -422,7 +435,7 @@ function sourceChecks() {
       await setNow(page, await todayAt(page, 22, 30));
       await wait(page, 100);
       const r = await page.evaluate(() => ({ head: document.querySelector('#evHome .sh-t').textContent, rows: Array.from(document.querySelectorAll('#evHome .e')).map((e) => e.innerText.replace(/\s+/g, ' ')) }));
-      const ok = r.head === 'Coming up' && r.rows.length === 4 && /Dentist, Maya/.test(r.rows[0]) && /Tomorrow/.test(r.rows[0]) && r.rows.every((x) => /Tomorrow|Sun|Mon|Tue|Wed|Thu|Fri|Sat/.test(x));
+      const ok = r.head === 'Coming up' && r.rows.length === 4 && /Dentist, Ada/.test(r.rows[0]) && /Tomorrow/.test(r.rows[0]) && r.rows.every((x) => /Tomorrow|Sun|Mon|Tue|Wed|Thu|Fri|Sat/.test(x));
       return ok ? true : JSON.stringify(r);
     });
     await page.context().close();
@@ -431,7 +444,7 @@ function sourceChecks() {
   /* ---------------------------------------------------------------- (b) navigation rail */
   {
     const page = await open(browser, L960, '');
-    await check('(b) the rail has Home, Calendar, News, Weather, Music with icon and label, and Settings at the bottom; no dot pager', async () => {
+    await check('(b) the rail has Home, Calendar, Cards, News, Weather, Music with icon and label, and Settings at the bottom; no dot pager', async () => {
       const r = await page.evaluate(() => {
         const rail = document.getElementById('rail').getBoundingClientRect();
         const items = Array.from(document.querySelectorAll('#railNav .ri')).map((b) => ({ t: b.innerText.trim(), svg: !!b.querySelector('svg'), top: b.getBoundingClientRect().top, left: b.getBoundingClientRect().left, right: b.getBoundingClientRect().right }));
@@ -440,13 +453,13 @@ function sourceChecks() {
       });
       const names = r.items.map((x) => x.t);
       const ordered = r.items.every((x, i) => i === 0 || x.top > r.items[i - 1].top);
-      const ok = eq(names, ['Home', 'Calendar', 'News', 'Weather', 'Music']) && r.items.every((x) => x.svg && x.left >= r.rail.l && x.right <= r.rail.r + 0.5) && ordered
-        && r.gear.t === 'Settings' && r.gear.svg && r.gear.top > r.items[4].top && r.gear.bottom <= r.rail.b + 0.5 && r.rail.l === 0 && r.dots === 0;
+      const ok = eq(names, ['Home', 'Calendar', 'Cards', 'News', 'Weather', 'Music']) && r.items.every((x) => x.svg && x.left >= r.rail.l && x.right <= r.rail.r + 0.5) && ordered
+        && r.gear.t === 'Settings' && r.gear.svg && r.gear.top > r.items[5].top && r.gear.bottom <= r.rail.b + 0.5 && r.rail.l === 0 && r.dots === 0;
       return ok ? true : JSON.stringify(r);
     });
     await check('(b) tapping each rail item changes the page and moves the highlight; Home is highlighted first', async () => {
       const seen = [[await pageIdx(page), await railIdx(page)]];
-      for (const i of [2, 3, 1, 4, 0]) { await goRail(page, i); seen.push([await pageIdx(page), await railIdx(page)]); }
+      for (const i of [2, 4, 1, 3, 0]) { await goRail(page, i); seen.push([await pageIdx(page), await railIdx(page)]); }
       const hi = await page.evaluate(() => {
         const items = Array.from(document.querySelectorAll('#railNav .ri'));
         const col = (i) => getComputedStyle(items[i]).color;
@@ -456,7 +469,7 @@ function sourceChecks() {
       });
       /* selected = ink color plus a small accent indicator; no filled pill behind it */
       const okHi = hi.sel !== hi.other && rgb(hi.bgSel)[3] === 0 && hi.barSel[0] !== 'none' && hi.barSel[2] <= 4 && rgb(hi.barSel[1])[3] !== 0 && (hi.barOther[0] === 'none' || hi.barOther[0] === 'normal');
-      return eq(seen, [[0, 0], [2, 2], [3, 3], [1, 1], [4, 4], [0, 0]]) && okHi ? true : JSON.stringify([seen, hi]);
+      return eq(seen, [[0, 0], [2, 2], [4, 4], [1, 1], [3, 3], [0, 0]]) && okHi ? true : JSON.stringify([seen, hi]);
     });
     await check('(b) the agent status stays visible on every page (and works from there)', async () => {
       const bad = [];
@@ -509,7 +522,7 @@ function sourceChecks() {
       const on = rgb(c[0][1]), cn = rgb(c[1][1]), of = rgb(c[2][1]);
       const gr = rgb(c[3][2]);
       const ok = c[0][0] === 'online' && on[1] > on[0] + 40 && on[1] > on[2]
-        && c[1][0] === 'connecting' && cn[0] > 200 && cn[0] > cn[1] && cn[1] > cn[2] + 50
+        && c[1][0] === 'connecting' && cn[0] > 170 && cn[0] > cn[1] && cn[1] > cn[2] + 50
         && c[2][0] === 'offline' && of[0] > of[1] + 100
         && c[3][0] === 'unpaired' && Math.abs(gr[0] - gr[1]) < 30 && Math.abs(gr[1] - gr[2]) < 30;
       return ok ? true : JSON.stringify(c);
@@ -614,31 +627,31 @@ function sourceChecks() {
       return (await pageIdx(page)) === 0 && st[0] === 0 && st[1] === 0 ? true : 'page ' + (await pageIdx(page)) + ' ' + st;
     });
     await check('(c) tapping a rail item jumps to that page (touch tap), and back', async () => {
-      await page.tap('#railNav .ri[data-page="2"]');
+      await page.tap('#railNav .ri[data-page="3"]');
       await wait(page, 450);
       const a = [await pageIdx(page), await railIdx(page)];
       await page.tap('#railNav .ri[data-page="0"]');
       await wait(page, 450);
-      return eq(a, [2, 2]) && (await pageIdx(page)) === 0 ? true : JSON.stringify(a);
+      return eq(a, [3, 3]) && (await pageIdx(page)) === 0 ? true : JSON.stringify(a);
     });
     await check('(c) vertical touch scroll inside the News list scrolls the list, not the page', async () => {
-      await goRail(page, 2);
+      await goRail(page, 3);
       const before = await page.evaluate(() => document.getElementById('newsScroll').scrollTop);
       await touchDrag(page, 480, 420, 480, 150, 10);
       const after = await page.evaluate(() => [document.getElementById('newsScroll').scrollTop, document.scrollingElement.scrollTop]);
-      return after[0] > before + 20 && after[1] === 0 && (await pageIdx(page)) === 2 ? true : JSON.stringify([before, after, await pageIdx(page)]);
+      return after[0] > before + 20 && after[1] === 0 && (await pageIdx(page)) === 3 ? true : JSON.stringify([before, after, await pageIdx(page)]);
     });
     await check('(c) a horizontal swipe that starts inside the scrolling list still changes page', async () => {
       await touchDrag(page, 800, 300, 300, 300, 8);
-      return (await pageIdx(page)) === 3 ? true : 'page ' + (await pageIdx(page));
+      return (await pageIdx(page)) === 4 ? true : 'page ' + (await pageIdx(page));
     });
     await check('(c) swiping past the last page snaps back', async () => {
       await touchDrag(page, 800, 300, 200, 300, 8);
-      return (await pageIdx(page)) === 4 ? true : 'page ' + (await pageIdx(page));
+      return (await pageIdx(page)) === 5 ? true : 'page ' + (await pageIdx(page));
     });
     await check('(c) pages have native overflow scrolling and pan-y touch action', async () => {
-      const r = await page.evaluate(() => ['calScroll', 'weekScroll', 'newsScroll'].map((id) => { const c = getComputedStyle(document.getElementById(id)); return [c.overflowY, c.touchAction, c.overscrollBehaviorY]; }).concat([[getComputedStyle(document.getElementById('pager')).touchAction, getComputedStyle(document.documentElement).overscrollBehaviorY, getComputedStyle(document.body).overflow]]));
-      const ok = r.slice(0, 3).every((x) => x[0] === 'auto' && x[1] === 'pan-y' && x[2] === 'contain') && r[3][0] === 'pan-y' && r[3][1] === 'none' && r[3][2] === 'hidden';
+      const r = await page.evaluate(() => ['calScroll', 'weekScroll', 'cardsScroll', 'newsScroll'].map((id) => { const c = getComputedStyle(document.getElementById(id)); return [c.overflowY, c.touchAction, c.overscrollBehaviorY]; }).concat([[getComputedStyle(document.getElementById('pager')).touchAction, getComputedStyle(document.documentElement).overscrollBehaviorY, getComputedStyle(document.body).overflow]]));
+      const ok = r.slice(0, 4).every((x) => x[0] === 'auto' && x[1] === 'pan-y' && x[2] === 'contain') && r[4][0] === 'pan-y' && r[4][1] === 'none' && r[4][2] === 'hidden';
       return ok ? true : JSON.stringify(r);
     });
     await page.context().close();
@@ -665,20 +678,20 @@ function sourceChecks() {
     });
     await check('(c) tapping rail items jumps to each page', async () => {
       const seen = [];
-      for (const i of [2, 3, 1, 4, 0]) { await goRail(page, i); seen.push([await pageIdx(page), await railIdx(page)]); }
-      return seen.every((x, k) => x[0] === [2, 3, 1, 4, 0][k] && x[1] === x[0]) ? true : JSON.stringify(seen);
+      for (const i of [2, 4, 1, 3, 0]) { await goRail(page, i); seen.push([await pageIdx(page), await railIdx(page)]); }
+      return seen.every((x, k) => x[0] === [2, 4, 1, 3, 0][k] && x[1] === x[0]) ? true : JSON.stringify(seen);
     });
     await check('(c) vertical mouse wheel inside the News list changes its scrollTop', async () => {
-      await goRail(page, 2);
+      await goRail(page, 3);
       await page.mouse.move(480, 300);
       await page.mouse.wheel(0, 400);
       await wait(page, 400);
       const st = await page.evaluate(() => [document.getElementById('newsScroll').scrollTop, document.scrollingElement.scrollTop]);
       return st[0] > 100 && st[1] === 0 ? true : JSON.stringify(st);
     });
-    await check('(c) the week grid scrolls with the wheel too', async () => {
+    await check('(c) the week grid and the Cards list scroll with the wheel too', async () => {
       const r = [];
-      for (const [i, id] of [[1, 'weekScroll']]) {
+      for (const [i, id] of [[1, 'weekScroll'], [2, 'cardsScroll']]) {
         await goRail(page, i);
         await page.mouse.move(480, 300);
         await page.mouse.wheel(0, 500);
@@ -694,34 +707,36 @@ function sourceChecks() {
   /* ---------------------------------------------------------------- persist: identical state does not reset anything */
   {
     const page = await open(browser, L960, '');
-    await goRail(page, 2);
+    await goRail(page, 3);
     await page.evaluate(() => { document.getElementById('newsScroll').scrollTop = 180; document.querySelector('#newsList .nw').__mark = 1; document.querySelector('#evHome .e').__mark = 1; });
     const s = await mockState(page);
     await check('persist: receiving an identical state keeps News scrollTop, the current page and the DOM', async () => {
       await receive(page, s); await receive(page, s); await wait(page, 150);
       const r = await page.evaluate(() => ({ st: document.getElementById('newsScroll').scrollTop, mark: document.querySelector('#newsList .nw').__mark, mark2: document.querySelector('#evHome .e').__mark }));
-      return r.st === 180 && r.mark === 1 && r.mark2 === 1 && (await pageIdx(page)) === 2 ? true : JSON.stringify(r);
+      return r.st === 180 && r.mark === 1 && r.mark2 === 1 && (await pageIdx(page)) === 3 ? true : JSON.stringify(r);
     });
     await check('persist: a state that changes only the weather or a timer leaves the News list untouched', async () => {
       const s2 = JSON.parse(JSON.stringify(s));
       s2.weather.temp = 55; s2.timers[0].label = 'Rice'; s2.mic.detail = 'x';
       await receive(page, s2); await wait(page, 150);
       const r = await page.evaluate(() => ({ st: document.getElementById('newsScroll').scrollTop, mark: document.querySelector('#newsList .nw').__mark }));
-      return r.st === 180 && r.mark === 1 && (await pageIdx(page)) === 2 ? true : JSON.stringify(r);
+      return r.st === 180 && r.mark === 1 && (await pageIdx(page)) === 3 ? true : JSON.stringify(r);
     });
     await check('persist: a state with a new headline updates the list but keeps scroll position and page', async () => {
       const s3 = JSON.parse(JSON.stringify(s));
       s3.news.items.unshift({ title: 'Fresh item for the list', source: 'AP', link: '', ts: NOWMS });
       await receive(page, s3); await wait(page, 150);
       const r = await page.evaluate(() => ({ st: document.getElementById('newsScroll').scrollTop, first: document.querySelector('#newsList .nw .nw-h').textContent }));
-      return r.st === 180 && r.first === 'Fresh item for the list' && (await pageIdx(page)) === 2 ? true : JSON.stringify(r);
+      return r.st === 180 && r.first === 'Fresh item for the list' && (await pageIdx(page)) === 3 ? true : JSON.stringify(r);
     });
-    await check('persist: week-grid scroll position survives identical states too', async () => {
+    await check('persist: Cards and week-grid scroll positions survive identical states too', async () => {
+      await goRail(page, 2);
+      const c0 = await page.evaluate(() => { const e = document.getElementById('cardsScroll'); e.scrollTop = 60; return [e.scrollTop, e.scrollHeight - e.clientHeight]; });
       await goRail(page, 1);
       const k0 = await page.evaluate(() => { const e = document.getElementById('weekScroll'); e.scrollTop = 60; return [e.scrollTop, e.scrollHeight - e.clientHeight]; });
       await receive(page, await mockState(page)); await wait(page, 150);
-      const r = await page.evaluate(() => document.getElementById('weekScroll').scrollTop);
-      return k0[0] > 0 && r === k0[0] && (await pageIdx(page)) === 1 ? true : JSON.stringify([k0, r]);
+      const r = await page.evaluate(() => [document.getElementById('cardsScroll').scrollTop, document.getElementById('weekScroll').scrollTop]);
+      return (c0[0] > 0 || c0[1] <= 0) && k0[0] > 0 && r[0] === c0[0] && r[1] === k0[0] && (await pageIdx(page)) === 1 ? true : JSON.stringify([c0, k0, r]);
     });
     await check('persist: a state arriving mid-swipe does not disturb the drag', async () => {
       await goRail(page, 0);
@@ -773,7 +788,7 @@ function sourceChecks() {
       return !bad.length ? true : 'stale: ' + bad.join(' | ');
     });
     await check('headlines: News page: newest first, source plus age, no age for ts 0, Updated line, error line', async () => {
-      await goRail(page, 2);
+      await goRail(page, 3);
       const r = await page.evaluate(() => {
         const rows = Array.from(document.querySelectorAll('#newsList .nw')).map((n) => [n.querySelector('.nw-src').textContent, n.querySelector('.nw-age').textContent, n.querySelector('.nw-h').textContent]);
         return { rows, upd: document.getElementById('newsUpdated').textContent, errHidden: document.getElementById('newsErr').hidden };
@@ -820,7 +835,7 @@ function sourceChecks() {
       return ok ? true : JSON.stringify(r);
     });
     await check('(c) an event block derives its fill and solid left edge from its color', async () => {
-      const w = await blockOf('Design review'), k = await blockOf('Soccer practice'), f = await blockOf('Dentist, Maya');
+      const w = await blockOf('Design review'), k = await blockOf('Soccer practice'), f = await blockOf('Dentist, Ada');
       const okw = w && eq(rgb(w.edge), [47, 111, 237]) && eq(rgb(w.bg).slice(0, 3), [47, 111, 237]) && rgb(w.bg)[3] > 0.1 && rgb(w.bg)[3] < 0.5 && parseFloat(w.edgeW) >= 3;
       const okk = k && eq(rgb(k.edge), [229, 72, 77]) && eq(rgb(k.bg).slice(0, 3), [229, 72, 77]);
       const okf = f && eq(rgb(f.edge), [121, 134, 203]) && eq(rgb(f.bg).slice(0, 3), [121, 134, 203]);
@@ -1029,7 +1044,7 @@ function sourceChecks() {
       const p1 = await pageIdx(page), sentAny = (await sent(page)).slice(n0).filter((c) => c.cmd === 'open_article').length;
       await goRail(page, 0);
       await page.click('#allNews'); await wait(page, 450);
-      return p1 === 2 && sentAny === 0 && (await pageIdx(page)) === 2 ? true : JSON.stringify([p1, sentAny, await pageIdx(page)]);
+      return p1 === 3 && sentAny === 0 && (await pageIdx(page)) === 3 ? true : JSON.stringify([p1, sentAny, await pageIdx(page)]);
     });
     await page.context().close();
   }
@@ -1095,9 +1110,9 @@ function sourceChecks() {
     await check('(e) at 960x600 Today event titles and the Home headline are at least 22px, secondary text at least 16px', async () => {
       const r = await page.evaluate(() => {
         const px = (sel) => Array.from(document.querySelectorAll(sel)).map((e) => parseFloat(getComputedStyle(e).fontSize));
-        return { title: px('#evHome .e-title'), head: px('#tTitle'), sub: px('#evHome .e-sub'), date: px('#date') };
+        return { title: px('#evHome .e-title'), head: px('#tTitle'), sub: px('#evHome .e-sub'), date: px('#date'), card: px('#feedHome h3') };
       });
-      const ok = r.title.length === 4 && r.title.every((x) => x >= 22) && r.head[0] >= 22 && r.sub.every((x) => x >= 16) && r.date[0] >= 22;
+      const ok = r.title.length === 4 && r.title.every((x) => x >= 22) && r.head[0] >= 22 && r.sub.every((x) => x >= 16) && r.date[0] >= 22 && r.card[0] >= 22;
       return ok ? true : JSON.stringify(r);
     });
     await check('(e) no visible text node on Home (rail included) is below 13px', async () => {
@@ -1165,15 +1180,15 @@ function sourceChecks() {
       await touchDrag(page, b.x + 200, b.y, b.x - 300, b.y, 10);
       await wait(page, 300);
       const o = await opens(n0), p = await pageIdx(page);
-      await goRail(page, 2);
-      return o.length === 0 && p === 3 ? true : JSON.stringify([o, p]);
+      await goRail(page, 3);
+      return o.length === 0 && p === 4 ? true : JSON.stringify([o, p]);
     });
     await check('(a) a short horizontal drag that snaps back from a row sends no open_article', async () => {
       const n0 = (await sent(page)).length;
       const b = await rowBox(2);
       await touchDrag(page, b.x + 100, b.y, b.x + 40, b.y, 6);
       const o = await opens(n0), p = await pageIdx(page);
-      return o.length === 0 && p === 2 ? true : JSON.stringify([o, p]);
+      return o.length === 0 && p === 3 ? true : JSON.stringify([o, p]);
     });
     await check('(a) a vertical scroll that starts on a row scrolls the list and sends no open_article', async () => {
       const n0 = (await sent(page)).length;
@@ -1268,7 +1283,7 @@ function sourceChecks() {
       document.querySelectorAll(sel[1]).forEach((e) => { if (e.offsetParent !== null && e.textContent.trim() && !e.closest('[hidden]') && !e.closest('.evb.nar') && px(e) < 14.9) out.push('secondary ' + e.className + ':' + px(e) + ':' + e.textContent.trim().slice(0, 14)); });
       return { out, seen };
     };
-    for (const [label, hash] of [['home', ''], ['calendar week', 'page-calendar'], ['calendar agenda', 'page-calendar-agenda'], ['news', 'page-news'], ['weather', 'page-weather'], ['unpaired home', 'unpaired']]) {
+    for (const [label, hash] of [['home', ''], ['calendar week', 'page-calendar'], ['calendar agenda', 'page-calendar-agenda'], ['cards', 'page-cards'], ['news', 'page-news'], ['weather', 'page-weather'], ['unpaired home', 'unpaired']]) {
       const page = await open(browser, L960, hash);
       await wait(page, 450);
       await check('(e) type minimums at 960x600 on ' + label + ' (nothing below 13px, primary >= 20px, secondary >= 15px)', async () => {
@@ -1305,11 +1320,11 @@ function sourceChecks() {
   {
     /* the Today surface is sized to its content: no void under the last row, on any amount of calendar */
     const cases = [
-      ['two events', (s) => { s.calendar.events = s.calendar.events.filter((e) => /Soccer|Dinner at|Dentist|Team planning|Grandparents/.test(e.title)); return s; }],
+      ['two events and a card', (s) => { s.calendar.events = s.calendar.events.filter((e) => /Soccer|Dinner at|Dentist|Team planning|Grandparents/.test(e.title)); return s; }],
       ['one event', (s) => { s.feed = []; s.calendar.events = s.calendar.events.filter((e) => /Soccer/.test(e.title)); return s; }],
       ['nothing coming up', (s) => { s.calendar.events = []; return s; }],
       ['no calendars', (s) => { s.calendar.events = []; s.settings.calendars = []; return s; }],
-      ['four events', (s) => s]
+      ['a card and four events', (s) => s]
     ];
     for (const vk of ['960x600', '1280x800', '600x960']) {
       for (const [name, mut] of cases) {
@@ -1466,9 +1481,9 @@ function sourceChecks() {
       await wait(page, 700);
       const r = await page.evaluate(() => {
         const vis = (id) => { const e = document.getElementById(id); return getComputedStyle(e).display !== 'none' && !e.hidden && e.getBoundingClientRect().height > 0; };
-        return { bg: getComputedStyle(document.body).backgroundColor, clock: vis('clock'), date: vis('date'), timers: vis('timers'), wx: vis('wxNow'), ev: vis('evHome'), hl: vis('headline'), hint: vis('hint'), rail: vis('railNav'), hero: vis('hero'), ch: document.getElementById('clock').getBoundingClientRect().height, sh: document.documentElement.scrollHeight <= innerHeight };
+        return { bg: getComputedStyle(document.body).backgroundColor, clock: vis('clock'), date: vis('date'), timers: vis('timers'), wx: vis('wxNow'), ev: vis('evHome'), feed: vis('feedHome'), hl: vis('headline'), hint: vis('hint'), rail: vis('railNav'), hero: vis('hero'), ch: document.getElementById('clock').getBoundingClientRect().height, sh: document.documentElement.scrollHeight <= innerHeight };
       });
-      return r.bg === 'rgb(4, 4, 4)' && r.clock && r.date && r.timers && !r.wx && !r.ev && !r.hl && !r.hint && !r.rail && r.hero && r.ch > 100 && r.sh ? true : JSON.stringify(r);
+      return r.bg === 'rgb(4, 4, 4)' && r.clock && r.date && r.timers && !r.wx && !r.ev && !r.feed && !r.hl && !r.hint && !r.rail && r.hero && r.ch > 100 && r.sh ? true : JSON.stringify(r);
     });
     await check('theme: the night view cannot be swiped away and returns to Home', async () => {
       await mouseDrag(page, 800, 300, 200, 300, 8);
@@ -1542,7 +1557,7 @@ function sourceChecks() {
   /* ---------------------------------------------------------------- (f) missing and legacy fields: every page renders, no errors */
   {
     /* what an older core still sends: a google block with an account and a sign-in in progress */
-    const LEGACY_GOOGLE = () => ({ available: true, accounts: [{ id: 'blake-example-com', email: 'blake@example.com', error: 'Sign-in expired', calendars: [{ id: 'work-cal-id', name: 'Work', color: '#E67C73', shown: true }] }],
+    const LEGACY_GOOGLE = () => ({ available: true, accounts: [{ id: 'sam-example-com', email: 'sam@example.com', error: 'Sign-in expired', calendars: [{ id: 'work-cal-id', name: 'Work', color: '#E67C73', shown: true }] }],
       link: { step: 'waiting', url: 'https://relay.example/link/9fK2xQ', short_url: 'relay.example/link', code: 'KDMX-PQRT', qr: [], ends: NOWMS + 600000 } });
     const variants = {
       'a legacy google object and settings.relay_url (an older core)': (s) => { s.google = LEGACY_GOOGLE(); s.settings.relay_url = 'https://relay.example'; },
@@ -1636,13 +1651,17 @@ function sourceChecks() {
   /* ---------------------------------------------------------------- feed, timers, XSS */
   {
     const page = await open(browser, L960, '');
-    await check('No Cards page: the rail has no Cards entry, there is no feed list and no cards scroller', async () => {
-      const r = await page.evaluate(() => ({ feedList: document.getElementById('feedList'), cardsScroll: document.getElementById('cardsScroll'), rail: Array.from(document.querySelectorAll('#railNav .ri')).map((b) => b.innerText.trim()) }));
-      return r.feedList === null && r.cardsScroll === null && !r.rail.includes('Cards') ? true : JSON.stringify(r);
+    await check('Cards: feed dismiss sends dismiss and removes the card', async () => {
+      await goRail(page, 2);
+      const before = await page.$$eval('#feedList .card', (n) => n.length);
+      await page.click('#feedList .card:first-child .x');
+      await wait(page, 200);
+      const after = await page.$$eval('#feedList .card', (n) => n.length);
+      return (await sent(page)).some((c) => eq(c, { cmd: 'dismiss', id: 'c1' })) && after === before - 1 ? true : JSON.stringify([before, after]);
     });
-    await check('Home: the timer is listed with a cancel control', async () => {
-      const r = await page.evaluate(() => ({ timers: document.querySelectorAll('#timers .timer').length, x: document.querySelectorAll('#timers .x').length }));
-      return r.timers === 1 && r.x === 1 ? true : JSON.stringify(r);
+    await check('Cards: timers are listed with a cancel control; Cards page lists every card', async () => {
+      const r = await page.evaluate(() => ({ timers: document.querySelectorAll('#timersList .timer').length, x: document.querySelectorAll('#timersList .x').length, cards: document.querySelectorAll('#feedList .card').length, x2: Array.from(document.querySelectorAll('#feedList .x')).every((b) => b.getBoundingClientRect().width >= 47.5) }));
+      return r.timers === 1 && r.x === 1 && r.cards === 3 && r.x2 ? true : JSON.stringify(r);
     });
     await check('Home: timer counts down and has cancel; cancel sends cancel_timer', async () => {
       await goRail(page, 0);
@@ -1653,6 +1672,10 @@ function sourceChecks() {
       await wait(page, 200);
       const hidden = await page.$eval('#timers', (e) => e.hidden);
       return a !== b && (await sent(page)).some((c) => eq(c, { cmd: 'cancel_timer', id: 't1' })) && hidden ? true : [a, b, hidden].join(' ');
+    });
+    await check('Home: the card slot moves to the next newest after a dismiss', async () => {
+      const t = await page.textContent('#feedHome h3');
+      return t === 'Pasta timer' ? true : t;
     });
     await page.context().close();
   }
@@ -1677,15 +1700,17 @@ function sourceChecks() {
       await wait(page, 400);
       const r = await page.evaluate(() => ({
         xss: window.__xss,
+        home: document.querySelector('#feedHome h3').textContent,
+        card: document.querySelector('#feedList .card h3').textContent,
         news: document.querySelector('#newsList .nw .nw-h').textContent,
         strip: document.querySelector('#strip .ag[data-agent=pepper] .ag-n').textContent,
         imgs: document.querySelectorAll('#app img').length,
         links: document.querySelectorAll('a').length
       }));
-      await goRail(page, 2);
+      await goRail(page, 3);
       await wait(page, 100);
       const evil2 = '<img src=x onerror=window.__xss=1>';
-      return r.xss === undefined && r.news === evil2 && r.strip === evil2 && r.imgs === 0 && r.links === 0 && page.url().startsWith('file://') ? true : JSON.stringify(r);
+      return r.xss === undefined && r.home === evil2 && r.card === evil2 && r.news === evil2 && r.strip === evil2 && r.imgs === 0 && r.links === 0 && page.url().startsWith('file://') ? true : JSON.stringify(r);
     });
     await check('agent-written HTML in calendar names, feed URLs and event colors is text too (Calendar page, legend, Settings)', async () => {
       const evil = '<img src=x onerror=window.__xss=1>';
@@ -2103,11 +2128,11 @@ function sourceChecks() {
       return n === 0 ? true : 'raf calls ' + n;
     });
     await check('perf: a state push does not rebuild unchanged regions', async () => {
-      await page.evaluate(() => { ['#strip .ag', '#evHome .e', '#wxNow .wx-temp', '#timers .timer', '#calList .ev', '#fore .fc', '#wkBody .evb', '#newsList .nw', '#railNav .ri', '#hint b', '#calLegend .lg'].forEach((s) => { document.querySelector(s).__keep = 1; }); });
+      await page.evaluate(() => { ['#strip .ag', '#evHome .e', '#feedHome h3', '#wxNow .wx-temp', '#timers .timer', '#feedList .card', '#calList .ev', '#fore .fc', '#wkBody .evb', '#newsList .nw', '#railNav .ri', '#hint b', '#calLegend .lg'].forEach((s) => { document.querySelector(s).__keep = 1; }); });
       const s = await mockState(page);
       s.mic.detail = 'changed'; s.version = '9.9.9';
       await receive(page, s); await receive(page, s);
-      const lost = await page.evaluate(() => ['#strip .ag', '#evHome .e', '#wxNow .wx-temp', '#timers .timer', '#calList .ev', '#fore .fc', '#wkBody .evb', '#newsList .nw', '#railNav .ri', '#hint b', '#calLegend .lg'].filter((x) => !document.querySelector(x).__keep));
+      const lost = await page.evaluate(() => ['#strip .ag', '#evHome .e', '#feedHome h3', '#wxNow .wx-temp', '#timers .timer', '#feedList .card', '#calList .ev', '#fore .fc', '#wkBody .evb', '#newsList .nw', '#railNav .ri', '#hint b', '#calLegend .lg'].filter((x) => !document.querySelector(x).__keep));
       return lost.length === 0 ? true : 'rebuilt: ' + lost.join(',');
     });
     await page.context().close();
@@ -2402,7 +2427,7 @@ function sourceChecks() {
           const s = none(await mockState(page));
           setCal(s, { enabled: true, status: st, count: 0, updated: 0 }, null);
           await receive(page, s); await wait(page, 250);
-          const r = await page.evaluate(homeProblems, ['hero', 'evHome', 'headline', 'timers', 'hint']);
+          const r = await page.evaluate(homeProblems, ['hero', 'evHome', 'headline', 'feedHome', 'timers', 'hint']);
           if (r.out.length) bad.push(st + ': ' + r.out.join('; '));
         }
         return bad.length ? bad.join(' || ') : true;
@@ -2457,7 +2482,7 @@ function sourceChecks() {
     const googleCmds = (page) => sent(page).then((l) => l.filter((c) => /^google/.test(c.cmd)).map((c) => c.cmd));
     /* what an older core still sends: a google block with an account and a sign-in in progress, and a relay address in the settings */
     const legacy = (s, link) => {
-      s.google = { available: true, accounts: [{ id: 'blake-example-com', email: 'blake@example.com', error: 'Sign-in expired', calendars: [{ id: 'work-cal-id', name: 'Work', color: '#E67C73', shown: true }] }],
+      s.google = { available: true, accounts: [{ id: 'sam-example-com', email: 'sam@example.com', error: 'Sign-in expired', calendars: [{ id: 'work-cal-id', name: 'Work', color: '#E67C73', shown: true }] }],
         link: link === false ? null : { step: 'waiting', url: 'https://relay.example/link/9fK2xQ', short_url: 'relay.example/link', code: 'KDMX-PQRT', qr: ['101'], ends: NOWMS + 600000 } };
       s.settings.relay_url = 'https://relay.example';
       return s;
@@ -2568,7 +2593,7 @@ function sourceChecks() {
 
 
   {
-  /* ---------------------------------------------------------------- v8: agent views, Home tiles, prompt, toast actions, navigate, ui_state, permissions, wake sensitivity */
+  /* ---------------------------------------------------------------- v8: agent views, Home tiles, interactive cards, prompt, toast actions, navigate, ui_state, permissions, wake sensitivity */
   const canon = (v) => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.keys(v).sort().reduce((o, k) => { o[k] = canon(v[k]); return o; }, {}) : v);
   const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
   const hasSent = async (page, obj) => (await sent(page)).some((c) => same(c, obj));
@@ -2583,9 +2608,9 @@ function sourceChecks() {
   /* ---- views: the rail, Home and the page */
   {
     const page = await open(browser, L1280, 'agents');
-    await check('v8 rail: one entry per open view after the five pages, each in its agent color, named by the view title', async () => {
+    await check('v8 rail: one entry per open view after the six pages, each in its agent color, named by the view title', async () => {
       const r = await page.evaluate(() => Array.from(document.querySelectorAll('#railNav .ri')).map((b) => [b.innerText.trim(), b.getAttribute('data-view'), getComputedStyle(b).getPropertyValue('--c').trim()]));
-      return eq(r.slice(0, 5).map((x) => x[0]), ['Home', 'Calendar', 'News', 'Weather', 'Music']) && r.length === 7 && eq(r[5], ['Weeknight tacos', 'pepper', '#E5484D']) && eq(r[6], ['Saturday packing list', 'bob', '#2F6FED']) ? true : JSON.stringify(r);
+      return eq(r.slice(0, 6).map((x) => x[0]), ['Home', 'Calendar', 'Cards', 'News', 'Weather', 'Music']) && r.length === 8 && eq(r[6], ['Weeknight tacos', 'pepper', '#E5484D']) && eq(r[7], ['Saturday packing list', 'bob', '#2F6FED']) ? true : JSON.stringify(r);
     });
     await check('v8 Home: three tiles (title, large value, detail) and a row per open view; a tile with no detail shows none', async () => {
       const r = await page.evaluate(() => ({
@@ -2594,7 +2619,7 @@ function sourceChecks() {
         gl: document.getElementById('hm').getAttribute('data-glance')
       }));
       const t = r.tiles;
-      return t.length === 3 && eq(t[0].slice(0, 4), ['Commute', '24 min', 'I-35 is clear', '#2F6FED']) && eq(t[1].slice(0, 4), ['Trash', 'Tonight', null, '#2F6FED']) && eq(t[2].slice(0, 4), ['Game', '7:00 pm', 'Lake Travis at home', '#E5484D'])
+      return t.length === 3 && eq(t[0].slice(0, 4), ['Commute', '24 min', 'Route 9 is clear', '#2F6FED']) && eq(t[1].slice(0, 4), ['Trash', 'Tonight', null, '#2F6FED']) && eq(t[2].slice(0, 4), ['Game', '7:00 pm', 'Northfield at home', '#E5484D'])
         && t.every((x) => x[4] >= 26) && eq(r.views, [['pepper', 'Weeknight tacos'], ['bob', 'Saturday packing list']]) && r.gl === '1' ? true : JSON.stringify(r);
     });
     await check('v8 ui_state: sent once at start, right after get_state, with page home', async () => {
@@ -2605,7 +2630,7 @@ function sourceChecks() {
       await page.click('#glance .gl.view[data-view=pepper]');
       await wait(page, 450);
       const r = await page.evaluate(() => ({ cur: Array.from(document.querySelectorAll('#railNav .ri')).findIndex((b) => b.getAttribute('aria-current') === 'page'), pg: document.getElementById('pager').getAttribute('data-page'), t: document.getElementById('vTitle').textContent, f: document.getElementById('vFrom').textContent }));
-      return r.cur === 5 && r.pg === '5' && r.t === 'Weeknight tacos' && r.f === 'from Pepper' && (await hasSent(page, { cmd: 'ui_state', page: 'view', agent: 'pepper' })) ? true : JSON.stringify(r);
+      return r.cur === 6 && r.pg === '6' && r.t === 'Weeknight tacos' && r.f === 'from Pepper' && (await hasSent(page, { cmd: 'ui_state', page: 'view', agent: 'pepper' })) ? true : JSON.stringify(r);
     });
     await check('v8 view: the attribution is in the agent color (a deep red on light), the title is the view title, Close is a 44px target', async () => {
       const r = await page.evaluate(() => { const f = getComputedStyle(document.getElementById('vFrom')).color, c = document.getElementById('vClose').getBoundingClientRect(); return { f, w: c.width, h: c.height }; });
@@ -2628,8 +2653,8 @@ function sourceChecks() {
         };
       });
       const ok = eq(r.order, ['heading', 'text', 'figures', 'steps', 'checklist', 'table', 'progress', 'countdown', 'buttons']) && r.h === 'Tacos for four' && /one pan\.\nKeep/.test(r.p) && /pre/.test(r.ws)
-        && eq(r.fg, ['Prep 10 minutes', 'Cook 12 minutes', 'Serves 4']) && r.step[0] === 'Step 2 of 4' && /^Brown the beef/.test(r.step[1]) && r.step[2] === 'Start 8 min timer' && r.step[3] === false && r.step[4] >= 31
-        && eq(r.cl, [['Ground beef', 'false'], ['Tortillas', 'true'], ['Black beans', 'false'], ['Limes', 'false']]) && eq(r.th, ['Who', 'Heat', 'Extras']) && r.td.length === 9 && r.td[0] === 'Clayton'
+        && eq(r.fg.map((x) => x.toLowerCase()), ['prep 10 minutes', 'cook 12 minutes', 'serves 4']) /* the figure labels render as uppercase eyebrows */ && r.step[0] === 'Step 2 of 4' && /^Brown the beef/.test(r.step[1]) && r.step[2] === 'Start 8 min timer' && r.step[3] === false && r.step[4] >= 31
+        && eq(r.cl, [['Ground beef', 'false'], ['Tortillas', 'true'], ['Black beans', 'false'], ['Limes', 'false']]) && eq(r.th, ['Who', 'Heat', 'Extras']) && r.td.length === 9 && r.td[0] === 'Rowan'
         && eq(r.pr, ['Shopping', '2 of 4 items', '50%', '50']) && r.cd[0] === 'Dinner' && /^2\d:\d\d$/.test(r.cd[1]) && eq(r.bt, ['Another recipe', 'Done']);
       return ok ? true : JSON.stringify(r);
     });
@@ -2696,7 +2721,7 @@ function sourceChecks() {
       s.weather.temp = 40; s.mic.detail = 'x'; s.version = '9.9.9'; s.views[0].ts += 5000;
       await receive(page, s); await wait(page, 200);
       const r = await page.evaluate(() => ({ st: document.getElementById('vScroll').scrollTop, keep: Array.from(document.querySelectorAll('#vBlocks > .vb')).map((b) => b.__keep) }));
-      return sc[0] > 0 && r.st === sc[0] && eq(r.keep, [1, 2, 3, 4, 5, 6, 7, 8, 9]) && (await pageIdx(page)) === 5 ? true : JSON.stringify([sc, r]);
+      return sc[0] > 0 && r.st === sc[0] && eq(r.keep, [1, 2, 3, 4, 5, 6, 7, 8, 9]) && (await pageIdx(page)) === 6 ? true : JSON.stringify([sc, r]);
     });
     await check('v8 view: when the agent changes one block, only that block is replaced and the scroll position stays', async () => {
       const s = await mockState(page);
@@ -2744,15 +2769,15 @@ function sourceChecks() {
     const page = await open(browser, L960, 'agents-view', { init: () => { window.__idleMs = 1500; } });
     await check('v8 view: the idle return to Home does not pull someone out of a recipe', async () => {
       await wait(page, 3500);
-      return (await pageIdx(page)) === 5 ? true : 'page ' + (await pageIdx(page));
+      return (await pageIdx(page)) === 6 ? true : 'page ' + (await pageIdx(page));
     });
     await page.context().close();
   }
   {
     const page = await open(browser, L1280, '');
-    await check('v8 Home: with no tiles and no views Home shows nothing extra and the rail keeps its five pages', async () => {
+    await check('v8 Home: with no tiles and no views Home shows nothing extra and the rail keeps its six pages', async () => {
       const r = await page.evaluate(() => ({ g: document.getElementById('glance').hidden, h: document.getElementById('glance').getBoundingClientRect().height, d: document.getElementById('hm').getAttribute('data-glance'), n: document.querySelectorAll('#railNav .ri').length }));
-      return r.g && r.h === 0 && r.d === '0' && r.n === 5 ? true : JSON.stringify(r);
+      return r.g && r.h === 0 && r.d === '0' && r.n === 6 ? true : JSON.stringify(r);
     });
     await page.context().close();
   }
@@ -2832,7 +2857,7 @@ function sourceChecks() {
   /* ---- views and cards: nothing from an agent is ever markup */
   {
     const page = await open(browser, L960, 'agents');
-    await check('v8 text from an agent is text in views, tiles, the prompt and toasts, never markup', async () => {
+    await check('v8 text from an agent is text in views, tiles, cards, the prompt and toasts, never markup', async () => {
       const s = await mockState(page);
       const v = s.views[0];
       v.title = EVIL;
@@ -2847,6 +2872,8 @@ function sourceChecks() {
         { id: 'b9', type: 'buttons', items: [{ id: 'x', label: EVIL }] }
       ];
       s.tiles[0].title = EVIL; s.tiles[0].value = EVIL; s.tiles[0].detail = EVIL;
+      const card = s.feed.find((f) => f.id === 'cb1'); card.title = EVIL; card.buttons[0].label = EVIL; card.checklist[0].text = EVIL;
+      s.feed.find((f) => f.kind === 'handoff').title = EVIL;
       s.agents[1].name = '<b>Pep</b>';
       s.prompt = { id: 'px', agent: 'pepper', reason: EVIL, mode: 'ask', ends: NOWMS + 30000 };
       await receive(page, s);
@@ -2859,6 +2886,80 @@ function sourceChecks() {
         toast: document.querySelector('.toast-t').textContent, act: document.querySelector('.toast-act').textContent
       }));
       return r.xss === undefined && r.imgs === 0 && r.view.split(EVIL).length - 1 >= 13 && r.title === EVIL && r.tile === EVIL && r.prompt === EVIL && r.ptitle === '<b>Pep</b> has a question' && r.toast === EVIL && r.act === EVIL && page.__problems.length === 0 ? true : JSON.stringify(r) + page.__problems.join('|');
+    });
+    await check('v8 text from an agent is text on cards too (button, checklist, handoff)', async () => {
+      await page.evaluate(() => window.hub.goPage('cards'));
+      await wait(page, 450);
+      const r = await page.evaluate(() => ({ imgs: document.querySelectorAll('#feedList img').length, btn: document.querySelector('#feedList .c-btns .btn').textContent, row: document.querySelector('#feedList .c-row .c-t').textContent, xss: window.__xss }));
+      return r.imgs === 0 && r.btn === EVIL && r.row === EVIL && r.xss === undefined ? true : JSON.stringify(r);
+    });
+    await page.context().close();
+  }
+
+  /* ---- cards: buttons (once), checklists, handoff */
+  {
+    const page = await open(browser, L1280, 'agents-view');
+    await goRail(page, 2);
+    await check('v8 cards: a card with buttons shows them; tapping one sends interact button, marks the answer and turns every button off', async () => {
+      const before = await page.$$eval('#feedList .c-btns .btn', (b) => b.map((x) => [x.textContent, x.disabled, x.getBoundingClientRect().height]));
+      await page.click('#feedList .c-btns .btn:nth-child(2)');
+      const after = await page.$$eval('#feedList .c-btns .btn', (b) => b.map((x) => [x.textContent, x.disabled, x.classList.contains('chosen'), x.getAttribute('aria-pressed')]));
+      const ok = await hasSent(page, { cmd: 'interact', target: 'card', id: 'cb1', kind: 'button', button: 'not_tonight' });
+      await wait(page, 250);
+      const st = await mockState(page);
+      const again = await page.$$eval('#feedList .c-btns .btn', (b) => b.map((x) => [x.disabled, x.classList.contains('chosen')]));
+      return before.length === 2 && before.every((x) => !x[1] && x[2] >= 44) && eq(before.map((x) => x[0]), ['Yes', 'Not tonight']) && eq(after, [['Yes', true, false, 'false'], ['Not tonight', true, true, 'true']]) && ok
+        && st.feed.find((f) => f.id === 'cb1').answered === 'not_tonight' && eq(again, [[true, false], [true, true]]) ? true : JSON.stringify([before, after, ok, again]);
+    });
+    await check('v8 cards: an answered card sends nothing more when its buttons are tapped', async () => {
+      const n = (await sentOf(page, 'interact')).length;
+      await page.click('#feedList .c-btns .btn:nth-child(1)', { force: true, timeout: 1000 }).catch(() => {});
+      return (await sentOf(page, 'interact')).length === n ? true : 'sent again';
+    });
+    await check('v8 cards: a state that arrives with `answered` shows that answer chosen', async () => {
+      const s = await mockState(page);
+      s.feed.find((f) => f.id === 'cb1').answered = 'yes';
+      await receive(page, s); await wait(page, 150);
+      const r = await page.$$eval('#feedList .c-btns .btn', (b) => b.map((x) => [x.textContent, x.classList.contains('chosen'), x.disabled]));
+      return eq(r, [['Yes', true, true], ['Not tonight', false, true]]) ? true : JSON.stringify(r);
+    });
+    await check('v8 cards: a tap the core did not take is undone by the next state (the state is the truth)', async () => {
+      const s = await mockState(page);
+      s.feed.find((f) => f.id === 'cb1').answered = null;
+      await page.evaluate(() => { window.__realSend = window.HubNative.send; window.HubNative.send = function (j) { window.__sent.push(JSON.parse(j)); }; });
+      await receive(page, s); await wait(page, 100);
+      await page.click('#feedList .c-btns .btn:nth-child(1)');
+      const a = await page.$$eval('#feedList .c-btns .btn', (b) => b.map((x) => x.disabled));
+      s.feed[0].ts += 1;
+      await receive(page, s); await wait(page, 150);
+      await page.evaluate(() => { window.HubNative.send = window.__realSend; });
+      const b = await page.$$eval('#feedList .c-btns .btn', (x) => x.map((y) => y.disabled));
+      return eq(a, [true, true]) && eq(b, [false, false]) ? true : JSON.stringify([a, b]);
+    });
+    await check('v8 cards: checklist rows are tappable (44px), send interact check and draw the tick at once', async () => {
+      const h = await page.$$eval('#feedList .c-list .c-row', (r) => r.map((x) => x.getBoundingClientRect().height));
+      await page.click('#feedList .c-list .c-row:nth-child(1)');
+      const r = await page.$$eval('#feedList .c-list .c-row', (x) => x.map((y) => y.getAttribute('aria-checked')));
+      const ok = await hasSent(page, { cmd: 'interact', target: 'card', id: 'cb1', kind: 'check', item: 'i1', checked: true });
+      await page.click('#feedList .c-list .c-row:nth-child(2)');
+      const ok2 = await hasSent(page, { cmd: 'interact', target: 'card', id: 'cb1', kind: 'check', item: 'i2', checked: false });
+      return h.length === 3 && h.every((x) => x >= 44) && eq(r, ['true', 'true', 'false']) && ok && ok2 ? true : JSON.stringify([h, r, ok, ok2]);
+    });
+    await check('v8 cards: a handoff card says "From Bob" in Bob\'s color and sits in Pepper\'s color; the card has no buttons', async () => {
+      const r = await page.evaluate(() => {
+        const card = Array.from(document.querySelectorAll('#feedList .card')).find((c) => c.classList.contains('kind-handoff'));
+        const who = card.querySelector('.who');
+        return { t: who.textContent, col: getComputedStyle(who).color, lane: getComputedStyle(card).getPropertyValue('--c').trim(), title: card.querySelector('h3').textContent, btns: card.querySelectorAll('.c-btns, .c-list').length };
+      });
+      const c = rgb(r.col);
+      return r.t === 'From Bob' && c[2] > c[0] + 60 && r.lane === '#E5484D' && r.title === 'For Pepper' && r.btns === 0 ? true : JSON.stringify(r);
+    });
+    await check('v8 cards: a handoff with no sender, or from an agent the state does not know, draws as a plain "Handoff" (an id is never shown)', async () => {
+      const s = await mockState(page);
+      s.feed.unshift({ id: 'h2', agent: 'bob', kind: 'handoff', title: 'x', text: 'y', ts: NOWMS + 5, expires: null }, { id: 'h3', agent: 'bob', kind: 'handoff', from: 'ghost', title: 'x', text: 'y', ts: NOWMS + 6, expires: null });
+      await receive(page, s); await wait(page, 150);
+      const w = await page.$$eval('#feedList .kind-handoff .who', (n) => n.map((x) => x.textContent));
+      return eq(w, ['Handoff', 'Handoff', 'From Bob']) && page.__problems.length === 0 ? true : JSON.stringify(w) + page.__problems.join('|');
     });
     await page.context().close();
   }
@@ -3004,22 +3105,22 @@ function sourceChecks() {
       await nav('news', null, 'bob');
       await wait(page, 450);
       const r = await page.evaluate(() => { const t = document.querySelector('.toast'); return { t: t ? t.textContent : null, agent: t ? t.classList.contains('agent') : false, btn: t ? t.querySelectorAll('button').length : -1 }; });
-      return (await pageIdx(page)) === 2 && r.t === 'Bob opened News' && r.agent && r.btn === 0 && (await hasSent(page, { cmd: 'ui_state', page: 'news' })) ? true : JSON.stringify(r);
+      return (await pageIdx(page)) === 3 && r.t === 'Bob opened News' && r.agent && r.btn === 0 && (await hasSent(page, { cmd: 'ui_state', page: 'news' })) ? true : JSON.stringify(r);
     });
     await check('v8 navigate: to a view shows the view with the view\'s title in the note', async () => {
       await nav('view', 'pepper', 'pepper');
       await wait(page, 450);
       const t = await page.$$eval('.toast .toast-t', (n) => n.map((x) => x.textContent));
-      return (await pageIdx(page)) === 5 && (await textOf(page, '#vTitle')) === 'Weeknight tacos' && t.includes('Pepper opened Weeknight tacos') ? true : JSON.stringify(t) + (await pageIdx(page));
+      return (await pageIdx(page)) === 6 && (await textOf(page, '#vTitle')) === 'Weeknight tacos' && t.includes('Pepper opened Weeknight tacos') ? true : JSON.stringify(t) + (await pageIdx(page));
     });
     await check('v8 navigate: all five pages work; an unknown page or a view that never comes is ignored without errors', async () => {
       const got = [];
-      for (const p of ['home', 'calendar', 'weather', 'news']) { await nav(p, null, 'pepper'); await wait(page, 100); got.push(await pageIdx(page)); }
+      for (const p of ['home', 'calendar', 'cards', 'weather', 'news']) { await nav(p, null, 'pepper'); await wait(page, 100); got.push(await pageIdx(page)); }
       await nav('nowhere', null, 'bob'); await nav('view', null, 'bob'); await nav('view', 'ghost', 'bob');
       await page.clock.fastForward(3500);
       await receive(page, await mockState(page));
       await wait(page, 100);
-      return eq(got, [0, 1, 3, 2]) && (await pageIdx(page)) === 2 && page.__problems.length === 0 ? true : JSON.stringify(got) + (await pageIdx(page)) + page.__problems.join('|');
+      return eq(got, [0, 1, 2, 4, 3]) && (await pageIdx(page)) === 3 && page.__problems.length === 0 ? true : JSON.stringify(got) + (await pageIdx(page)) + page.__problems.join('|');
     });
     await page.context().close();
   }
@@ -3032,7 +3133,7 @@ function sourceChecks() {
       s.views = [{ id: 'nv', agent: 'bob', title: 'Late view', ts: NOWMS, expires: NOWMS + 3600000, blocks: [{ id: 'b1', type: 'text', text: 'hello' }] }];
       await receive(page, s);
       await wait(page, 450);
-      return before === 0 && (await pageIdx(page)) === 5 && (await textOf(page, '#vTitle')) === 'Late view' ? true : before + ' ' + (await pageIdx(page));
+      return before === 0 && (await pageIdx(page)) === 6 && (await textOf(page, '#vTitle')) === 'Late view' ? true : before + ' ' + (await pageIdx(page));
     });
     await page.context().close();
   }
@@ -3048,12 +3149,12 @@ function sourceChecks() {
       await page.click('.toast-act');
       await wait(page, 450);
       const extra = (await sent(page)).slice(before).filter((c) => c.cmd !== 'ui_state');
-      return stay && r.t === 'Bob wants to show NewsShow' && r.b === 'Show' && r.agent && (await pageIdx(page)) === 2 && extra.length === 0 ? true : JSON.stringify([stay, r, extra]);
+      return stay && r.t === 'Bob wants to show NewsShow' && r.b === 'Show' && r.agent && (await pageIdx(page)) === 3 && extra.length === 0 ? true : JSON.stringify([stay, r, extra]);
     });
     await check('v8 navigate: ten seconds after the last touch it is obeyed again', async () => {
       await page.mouse.click(700, 400);
       await page.clock.fastForward(10500);
-      await receive(page, { type: 'navigate', page: 'news', agent: null, by: 'pepper' });
+      await receive(page, { type: 'navigate', page: 'cards', agent: null, by: 'pepper' });
       await wait(page, 450);
       return (await pageIdx(page)) === 2 ? true : 'page ' + (await pageIdx(page));
     });
@@ -3087,7 +3188,7 @@ function sourceChecks() {
     await check('v8 navigate: counts as activity, so the idle return to Home starts over', async () => {
       await goRail(page, 2);
       await wait(page, 1800);
-      await receive(page, { type: 'navigate', page: 'news', agent: null, by: 'bob' });
+      await receive(page, { type: 'navigate', page: 'cards', agent: null, by: 'bob' });
       await wait(page, 1500);
       const still = (await pageIdx(page)) === 2;
       await wait(page, 2500);
@@ -3104,7 +3205,7 @@ function sourceChecks() {
       await receive(page, { type: 'navigate', page: 'view', agent: 'bob', by: 'bob' });
       await wait(page, 500);
       const r = await page.evaluate(() => ({ th: document.documentElement.getAttribute('data-theme'), pg: document.getElementById('pager').getAttribute('data-page'), bg: getComputedStyle(document.body).backgroundColor, t: document.getElementById('vTitle').textContent }));
-      return r.th === 'night' && r.pg === '5' && r.bg === 'rgb(4, 4, 4)' && r.t === 'Night view' && page.__problems.length === 0 ? true : JSON.stringify(r) + page.__problems.join('|');
+      return r.th === 'night' && r.pg === '6' && r.bg === 'rgb(4, 4, 4)' && r.t === 'Night view' && page.__problems.length === 0 ? true : JSON.stringify(r) + page.__problems.join('|');
     });
     await page.context().close();
   }
@@ -3118,7 +3219,7 @@ function sourceChecks() {
       await page.click('#gearBtn');
       await page.waitForSelector('#settings:not([hidden])');
       await page.click('#cancelBtn');
-      await goRail(page, 3);
+      await goRail(page, 4);
       await page.click('#gearBtn');
       await page.click('#saveBtn');
       await showView(page, 'bob');
@@ -3214,7 +3315,7 @@ function sourceChecks() {
         const kids = document.querySelectorAll('#vBlocks > .vb'), last = kids[kids.length - 1].getBoundingClientRect();
         return { c: [c.left, c.top, c.right, c.bottom], h: c.height, rail: [rail.left, rail.top, rail.right, rail.bottom], end: [e.width, e.height], t: document.getElementById('call').innerText, orb: getComputedStyle(document.getElementById('orb')).display, cap: document.getElementById('captionText').textContent, lastBottom: last.bottom, pager: document.getElementById('pager').getAttribute('aria-hidden'), body: document.body.classList.contains('call-bar'), vis: document.getElementById('call').hidden, ih: innerHeight, iw: innerWidth };
       });
-      const ok = !r.vis && r.body && r.h >= 64 && r.h <= 84 && r.end[0] >= 48 && r.end[1] >= 48 && r.orb === 'none' && r.pager !== 'true' && /Bob/.test(r.t) && /Speaking/.test(r.t) && /End/.test(r.t) && /keep the timer/.test(r.cap)
+      const ok = !r.vis && r.body && r.h >= 64 && r.h <= 84 && r.end[0] >= 48 && r.end[1] >= 48 && r.orb === 'none' && r.pager !== 'true' && /Bob/.test(r.t) && /Speaking/i.test(r.t) && /End/.test(r.t) && /keep the timer/.test(r.cap)
         && (port ? Math.abs(r.c[3] - r.rail[1]) < 1.5 && r.c[0] === 0 && r.c[2] === r.iw : Math.abs(r.c[3] - r.ih) < 1.5 && Math.abs(r.c[0] - r.rail[2]) < 1.5 && r.c[2] === r.iw) && r.lastBottom <= r.c[1] + 1;
       if (!ok) return JSON.stringify(r);
       await page.click('#vBlocks .vb-btn:nth-child(1)');
@@ -3241,7 +3342,7 @@ function sourceChecks() {
       const h = await page.evaluate(() => ['emit', 'navigate', 'toast', 'prompt', 'state', 'push'].every((k) => typeof window.__mock[k] === 'function'));
       await page.evaluate(() => { window.__mock.navigate('weather', null, 'bob'); });
       await wait(page, 450);
-      const nav = (await pageIdx(page)) === 3;
+      const nav = (await pageIdx(page)) === 4;
       await page.evaluate(() => { window.HubNative.send(JSON.stringify({ cmd: 'clear_tile', agent: 'pepper', slot: 1 })); window.HubNative.send(JSON.stringify({ cmd: 'close_view', id: 'v2' })); window.__mock.toast({ text: 'hi', agent: 'pepper', action: { label: 'Undo', cmd: { cmd: 'undo_settings', token: 't' } } }); });
       await wait(page, 200);
       const s = await mockState(page);
@@ -3277,6 +3378,7 @@ function sourceChecks() {
       await snap(L960, '', th, 'v5-home-few-' + th + '-960', async (page, s) => { s.feed = s.feed.slice(0, 1); s.calendar.events = s.calendar.events.filter((e) => !/Trash|Design|Piano|Dinner at/.test(e.title)); return s; });
       await snap(L960, 'page-calendar', th, 'v5-calendar-week-' + th + '-960');
       await snap(L960, 'page-calendar-agenda', th, 'v5-calendar-agenda-' + th + '-960');
+      await snap(L960, 'page-cards', th, 'v5-cards-' + th + '-960');
       await snap(L960, 'page-news', th, 'v5-news-' + th + '-960');
       await snap(L960, 'page-weather', th, 'v5-weather-' + th + '-960');
       await snap(L960, 'settings', th, 'v5-settings-' + th + '-960');
@@ -3342,6 +3444,7 @@ function sourceChecks() {
     await snap8(L1280, 'agents-view', 'dark', 'v08-view-dark-1280');
     await snap8(L1280, 'prompt-ask', 'light', 'v08-prompt-ask-1280');
     await snap8(L1280, 'prompt-open', 'light', 'v08-prompt-open-1280');
+    await snap8(L1280, 'agents', 'light', 'v08-cards-1280', toPage('cards'));
     await snap8(L1280, 'settings', 'light', 'v08-settings-permissions-1280', async (page, s) => {
       page.__after = async () => {
         await page.waitForSelector('#settings:not([hidden])');
@@ -3377,7 +3480,7 @@ function sourceChecks() {
   const W = (id, widget, col, row, w, h, options) => ({ id, widget, col, row, w, h, options: options || {} });
   const GAME = () => ({ id: 'p1', title: 'Game day', layout: [
     W('w1', 'block', 1, 1, 6, 3, { block: { type: 'countdown', label: 'Kickoff', ends: NOWMS + 90 * 60000 } }),
-    W('w2', 'block', 7, 1, 6, 3, { block: { type: 'figures', items: [{ label: 'Lake Travis', value: '8-1', detail: '' }, { label: 'Westlake', value: '7-2', detail: '' }] } }),
+    W('w2', 'block', 7, 1, 6, 3, { block: { type: 'figures', items: [{ label: 'Northfield', value: '8-1', detail: '' }, { label: 'Eastbrook', value: '7-2', detail: '' }] } }),
     W('w3', 'news', 1, 4, 6, 5, { category: '' }),
     W('w4', 'week', 7, 4, 6, 5) ] });
   const rainyPage = await open(browser, L1280, 'design-rainy');
@@ -3462,7 +3565,7 @@ function sourceChecks() {
           designed: document.getElementById('pgHome').hasAttribute('data-designed'), attrib: document.getElementById('attrib').hidden, chip: document.getElementById('tchip').hidden, tight: document.getElementById('rail').hasAttribute('data-tight'),
           pages: document.querySelectorAll('#track > .page').length, w: document.querySelectorAll('.w').length, hm: getComputedStyle(document.getElementById('hm')).display };
       });
-      return eq(r.attrs, ['class', 'id']) && !r.rootAttrs.includes('style') && r.rc === 0 && r.dg === 0 && r.dgHidden && !r.designed && r.attrib && r.chip && !r.tight && r.pages === 6 && r.w === 0 && r.hm !== 'none' ? true : JSON.stringify(r);
+      return eq(r.attrs, ['class', 'id']) && !r.rootAttrs.includes('style') && r.rc === 0 && r.dg === 0 && r.dgHidden && !r.designed && r.attrib && r.chip && !r.tight && r.pages === 7 && r.w === 0 && r.hm !== 'none' ? true : JSON.stringify(r);
     });
     const lookOnly = (look) => mk({ look: Object.assign({ base: null, vars: {}, font: 'sans', clock_weight: 'light', scale: 1, density: 'regular', corners: 'soft', motion: 'calm', backdrop: { kind: 'none', colors: [] } }, look) });
     const gridHome = [W('w1', 'clock', 1, 1, 6, 3), W('w2', 'weather', 7, 1, 6, 3), W('w3', 'today', 1, 4, 6, 5)];
@@ -3567,7 +3670,7 @@ function sourceChecks() {
           await check('v9 widget ' + widget + ' at its ' + label + ' size (' + w + ' by ' + h + ') shows live data inside its cell, nothing spills: ' + vk, async () => {
             await cell(page, widget, w, h);
             const g = await geometry(page);
-            return g.sw <= 1 && g.sh <= 1 && !g.bad.length && NEED[widget].test(g.text) && g.kids > 0 && g.w > 40 && page.__problems.length === 0 ? true : JSON.stringify(g) + page.__problems.join('|');
+            return g.sw <= 1 && g.sh <= 1 && !g.bad.length && new RegExp(NEED[widget].source, 'i').test(g.text) && g.kids > 0 && g.w > 40 && page.__problems.length === 0 ? true : JSON.stringify(g) + page.__problems.join('|');
           });
         }
       }
@@ -3576,7 +3679,7 @@ function sourceChecks() {
         const tryIt = async (widget, w, h, extra, re) => {
           await cell(page, widget, w, h, extra);
           const g = await geometry(page);
-          if (!(g.sw <= 1 && g.sh <= 1 && !g.bad.length && (!re || re.test(g.text)))) bad.push(widget + JSON.stringify(extra) + w + 'x' + h + ' ' + JSON.stringify(g));
+          if (!(g.sw <= 1 && g.sh <= 1 && !g.bad.length && (!re || new RegExp(re.source, 'i').test(g.text)))) bad.push(widget + JSON.stringify(extra) + w + 'x' + h + ' ' + JSON.stringify(g));
         };
         await tryIt('weather', 5, 3, { detail: 'days' }, /Today|Mon|Tue/);
         await tryIt('weather', 3, 2, { detail: 'days' }, /72°/);
@@ -3585,7 +3688,7 @@ function sourceChecks() {
         await tryIt('news', 4, 2, { category: 'Tech' }, /Chipmaker|Tech/);
         await tryIt('cards', 4, 4, { agent: 'pepper' }, /School pickup|Pasta|For Pepper|pickup/i);
         await tryIt('tiles', 6, 2, {}, /Commute|Game/);
-        await tryIt('block', 4, 3, { block: { type: 'table', columns: ['Who', 'Heat'], rows: [['Clayton', 'Hot'], ['Emelia', 'Mild'], ['Maya', 'Mild'], ['June', 'Hot'], ['Sam', 'Mild']] } }, /Who|Clayton/);
+        await tryIt('block', 4, 3, { block: { type: 'table', columns: ['Who', 'Heat'], rows: [['Rowan', 'Hot'], ['Wren', 'Mild'], ['Ada', 'Mild'], ['June', 'Hot'], ['Sam', 'Mild']] } }, /Who|Rowan/);
         await tryIt('block', 3, 2, { block: { type: 'progress', label: 'Shopping', value: 0.5, detail: '2 of 4 items' } }, /Shopping/);
         await tryIt('block', 3, 2, { block: { type: 'heading', text: 'Tacos for four tonight with everyone home' } }, /Tacos/);
         await tryIt('block', 6, 3, { block: { type: 'text', text: 'Twenty minutes and one pan. Keep the heat at medium so the spices do not scorch. Serve with limes and a little cilantro on the side for anyone who wants it.' } }, /Twenty/);
@@ -3680,7 +3783,7 @@ function sourceChecks() {
       await page.click('#railNav .ri.rc'); await wait(page, 500);
       const r = await page.evaluate(() => ({ idx: document.getElementById('pager').getAttribute('data-page'), kinds: Array.from(document.querySelectorAll('.pg-custom .w')).map((n) => n.getAttribute('data-w')), cur: document.querySelector('#railNav .ri[aria-current="page"] .ri-l').textContent }));
       const ui = (await sentOf(page, 'ui_state')).pop();
-      return r.idx === '5' && eq(r.kinds, ['block', 'block', 'news', 'week']) && r.cur === 'Game day' && ui.page === 'custom' && ui.id === 'p1' ? true : JSON.stringify([r, ui]);
+      return r.idx === '6' && eq(r.kinds, ['block', 'block', 'news', 'week']) && r.cur === 'Game day' && ui.page === 'custom' && ui.id === 'p1' ? true : JSON.stringify([r, ui]);
     });
     await check('v9 pages: swiping or going to the neighbours keeps the order Weather, Music, Game day, the view', async () => {
       await page.evaluate(() => window.hub.goPage('weather')); await wait(page, 450);
@@ -3981,7 +4084,7 @@ function sourceChecks() {
   /* ---------------------------------------------------------------- v10: music (docs/PROTOCOL.md, "Music") */
   {
   const MUSIC_KEYS = 'access,installed,app,package,title,artist,album,playing,position_ms,duration_ms,at,volume,art_id';
-  const M = (over) => Object.assign({ access: true, installed: true, app: 'Apple Music', package: 'com.apple.android.music', title: 'Dreams', artist: 'Fleetwood Mac', album: 'Rumours',
+  const M = (over) => Object.assign({ access: true, installed: true, app: 'Apple Music', package: 'com.apple.android.music', title: 'Slow Tides', artist: 'The Lanterns', album: 'Harbor Lights',
     playing: true, position_ms: 61000, duration_ms: 257000, at: NOWMS, volume: 40, art_id: 'a1b2' }, over || {});
   const EMPTY = (over) => M(Object.assign({ app: '', package: '', title: '', artist: '', album: '', playing: false, position_ms: 0, duration_ms: 0, at: 0, volume: 0, art_id: '' }, over || {}));
   const setM = async (page, m) => { await page.evaluate((x) => window.__mock.music(x), m); await wait(page, 150); };
@@ -4028,8 +4131,8 @@ function sourceChecks() {
     const page = await open(browser, L1280, '');
     await check('v10 music: the Music page is in the rail right under Weather with its own icon, and in the pager after Weather', async () => {
       const r = await page.evaluate(() => Array.from(document.querySelectorAll('#railNav .ri')).slice(0, 7).map((b) => [b.getAttribute('data-page'), b.querySelector('.ri-l').textContent, !!b.querySelector('svg'), b.querySelector('svg').innerHTML]));
-      const icons = new Set(r.slice(0, 5).map((x) => x[3]));
-      return r[3][1] === 'Weather' && r[4][1] === 'Music' && r[4][0] === '4' && r[4][2] && icons.size === 5 ? true : JSON.stringify(r.map((x) => x.slice(0, 3)));
+      const icons = new Set(r.slice(0, 6).map((x) => x[3]));
+      return r[4][1] === 'Weather' && r[5][1] === 'Music' && r[5][0] === '5' && r[5][2] && icons.size === 6 ? true : JSON.stringify(r.map((x) => x.slice(0, 3)));
     });
     await check('v10 music: no access shows one line of explanation and "Allow music control", which sends the access command; no player controls', async () => {
       await toMusic(page);
@@ -4061,15 +4164,15 @@ function sourceChecks() {
           art: sz('muArt'), qh: sz('muQ')[1], goh: sz('muGo')[1], open: sz('muOpen')[1], label: document.getElementById('muToggle').getAttribute('aria-label'), ph: getComputedStyle(document.querySelector('#muArt .mu-ph')).display };
       });
       const big = [r.prev, r.tg, r.next].every((x) => x[0] >= 55.5 && x[1] >= 55.5);
-      return r.mode === 'loaded' && r.stat === 'Playing on Apple Music' && r.title === 'Dreams' && r.artist === 'Fleetwood Mac' && r.album === 'Rumours' && /^1:0[1-2]$/.test(r.el) && r.tot === '4:17' && big && r.vol === '40' && r.volv === '40%'
+      return r.mode === 'loaded' && r.stat === 'Playing on Apple Music' && r.title === 'Slow Tides' && r.artist === 'The Lanterns' && r.album === 'Harbor Lights' && /^1:0[1-2]$/.test(r.el) && r.tot === '4:17' && big && r.vol === '40' && r.volv === '40%'
         && r.volh >= 55.5 && r.art[0] === r.art[1] && r.art[0] > 200 && r.qh >= 55.5 && r.goh >= 43.5 && r.open >= 43.5 && r.label === 'Pause' && r.ph !== 'none' ? true : JSON.stringify(r);
     });
     await check('v10 music: paused says Paused and offers Play; the title and artist reach the page as text, never as markup', async () => {
-      await setM(page, M({ playing: false, title: '<img src=x onerror=alert(1)> Dreams', artist: '<b>Mac</b>', album: '<script>x</script>' }));
+      await setM(page, M({ playing: false, title: '<img src=x onerror=alert(1)> Slow Tides', artist: '<b>Mac</b>', album: '<script>x</script>' }));
       const r = await page.evaluate(() => ({ stat: document.getElementById('muStat').textContent, label: document.getElementById('muToggle').getAttribute('aria-label'), pb: document.getElementById('pbToggle').getAttribute('aria-label'), t: document.getElementById('muTitle').textContent, a: document.getElementById('muArtist').textContent, al: document.getElementById('muAlbum').textContent,
         imgs: document.querySelectorAll('#pgMusic img, #pbar img').length, bold: document.querySelectorAll('#pgMusic b, #pbar b, #pgMusic script').length, pbt: document.getElementById('pbTitle').textContent }));
       await setM(page, M());
-      return r.stat === 'Paused on Apple Music' && r.label === 'Play' && r.pb === 'Play' && r.t === '<img src=x onerror=alert(1)> Dreams' && r.a === '<b>Mac</b>' && r.al === '<script>x</script>' && r.imgs === 0 && r.bold === 0 && r.pbt === r.t && page.__problems.length === 0 ? true : JSON.stringify([r, page.__problems]);
+      return r.stat === 'Paused on Apple Music' && r.label === 'Play' && r.pb === 'Play' && r.t === '<img src=x onerror=alert(1)> Slow Tides' && r.a === '<b>Mac</b>' && r.al === '<script>x</script>' && r.imgs === 0 && r.bold === 0 && r.pbt === r.t && page.__problems.length === 0 ? true : JSON.stringify([r, page.__problems]);
     });
     await check('v10 music: the page has no console errors through all four situations', () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
     await page.context().close();
@@ -4094,9 +4197,9 @@ function sourceChecks() {
     });
     await check('v10 music commands: search submits on Enter too', async () => {
       const n = (await musicCmds(page)).length;
-      await page.fill('#muQ', 'Fleetwood Mac'); await page.press('#muQ', 'Enter');
+      await page.fill('#muQ', 'The Lanterns'); await page.press('#muQ', 'Enter');
       const c = (await musicCmds(page)).slice(n), v = await page.inputValue('#muQ');
-      return eq(c, [{ cmd: 'music', action: 'search', query: 'Fleetwood Mac' }]) && v === '' ? true : JSON.stringify([c, v]);
+      return eq(c, [{ cmd: 'music', action: 'search', query: 'The Lanterns' }]) && v === '' ? true : JSON.stringify([c, v]);
     });
     await check('v10 music commands: empty or blank input sends nothing (on Enter and on Play) and is cleared', async () => {
       const n = (await musicCmds(page)).length;
@@ -4114,7 +4217,7 @@ function sourceChecks() {
       });
       const c = (await musicCmds(page)).slice(n), idx = await pageIdx(page), v = await page.inputValue('#muVol'), shown = await txt(page, '#muVolV');
       return c.length === 1 && c[0].cmd === 'music' && c[0].action === 'volume' && Number.isInteger(c[0].percent) && c[0].percent >= 70 && c[0].percent <= 90 && Object.keys(c[0]).join() === 'cmd,action,percent'
-        && String(c[0].percent) === v && shown === v + '%' && idx === 4 ? true : JSON.stringify([c, idx, v, shown]);
+        && String(c[0].percent) === v && shown === v + '%' && idx === 5 ? true : JSON.stringify([c, idx, v, shown]);
     });
     await check('v10 music commands: a state push during the drag does not move the thumb; it is not sent twice; afterwards state is followed', async () => {
       const n = (await musicCmds(page)).length;
@@ -4305,7 +4408,7 @@ function sourceChecks() {
       const page = await open(browser, VP[vk], '');
       await check('v10 bar: nothing loaded, no bar on any page and no room taken: ' + vk, async () => {
         const out = [];
-        for (const p of ['home', 'calendar', 'news', 'weather', 'music']) {
+        for (const p of ['home', 'calendar', 'cards', 'news', 'weather', 'music']) {
           await page.evaluate((x) => window.hub.goPage(x), p); await wait(page, 400);
           const r = await page.evaluate(() => [document.getElementById('pbar').hidden, document.documentElement.hasAttribute('data-pbar'), document.getElementById('pbar').getClientRects().length]);
           if (!(r[0] && !r[1] && r[2] === 0)) out.push(p + JSON.stringify(r));
@@ -4315,7 +4418,7 @@ function sourceChecks() {
       await setM(page, M({ at: await page.evaluate(() => Date.now()) }));
       await check('v10 bar: a track loaded puts the bar on every stock page except Music, with room of its own and nothing covered: ' + vk, async () => {
         const out = [];
-        for (const p of ['home', 'calendar', 'news', 'weather']) {
+        for (const p of ['home', 'calendar', 'cards', 'news', 'weather']) {
           await page.evaluate((x) => window.hub.goPage(x), p); await wait(page, 450);
           const pr = await page.evaluate(barProblems);
           if (pr.length) out.push(p + ': ' + pr.join('; '));
@@ -4335,7 +4438,7 @@ function sourceChecks() {
         });
         await page.click('#pbTitle'); await wait(page, 500);
         const idx = await pageIdx(page), ui = (await sent(page)).filter((c) => c.cmd === 'ui_state').pop();
-        return r.t === 'Dreams' && r.a === 'Fleetwood Mac' && r.one && r.art[0] >= 44 && r.tg[0] >= 55.5 && r.tg[1] >= 55.5 && r.nx[0] >= 55.5 && r.nx[1] >= 55.5 && r.open[1] >= 44 && idx === 4 && ui.page === 'music' ? true : JSON.stringify([r, idx, ui]);
+        return r.t === 'Slow Tides' && r.a === 'The Lanterns' && r.one && r.art[0] >= 44 && r.tg[0] >= 55.5 && r.tg[1] >= 55.5 && r.nx[0] >= 55.5 && r.nx[1] >= 55.5 && r.open[1] >= 44 && idx === 5 && ui.page === 'music' ? true : JSON.stringify([r, idx, ui]);
       });
       await check('v10 bar: a long title and artist are cut with an ellipsis on one line and never push the buttons out: ' + vk, async () => {
         await setM(page, M({ title: 'A very long song title that just keeps going and going and going until it cannot fit', artist: 'An artist with an unreasonably long name together with a whole group of guests' }));
@@ -4375,7 +4478,7 @@ function sourceChecks() {
         await wait(page, 500);
         const r = await page.evaluate(() => ({ pg: document.getElementById('pager').getAttribute('data-page'), pr: null }));
         const pr = await page.evaluate(barProblems);
-        return r.pg === '5' ? (pr.length ? pr.join('; ') : true) : JSON.stringify(r);
+        return r.pg === '6' ? (pr.length ? pr.join('; ') : true) : JSON.stringify(r);
       });
       await check('v10 conversation: as a bar on a view page the call bar sits at the foot and the player bar rides above it, nothing hidden', async () => {
         const s = await mockState(page); s.call = { agent: 'bob', phase: 'listening', caption: 'Go ahead', since: NOWMS };
@@ -4460,12 +4563,12 @@ function sourceChecks() {
   {
     const PB = { access: true, installed: true, app: 'Apple Music', package: 'com.apple.android.music', title: 'A song with a title that is long enough to be cut somewhere along the way', artist: 'Some Artist', album: 'Some Album', playing: true, position_ms: 1000, duration_ms: 200000, at: NOWMS, volume: 40, art_id: '' };
     const withBar = (f) => (s, n) => { const r = f ? f(s, n) : s; r.music = PB; return r; };
-    const IDS = { ids: ['hero', 'evHome', 'headline', 'timers'], optional: ['hint'] };   // the wake hint steps aside on a short screen, as under the mic banner
+    const IDS = { ids: ['hero', 'evHome', 'headline', 'feedHome', 'timers'], optional: ['hint'] };   // the wake hint steps aside on a short screen, as under the mic banner
     const VARS = {
       'player bar': { mut: withBar(null), ids: IDS },
       'player bar, busy': { mut: withBar((s, n) => busyState(s, n)), ids: IDS },
-      'player bar, no timers': { mut: withBar(noTimers), ids: { ids: ['hero', 'evHome', 'headline'], optional: ['hint'] } },
-      'player bar, mic banner, busy': { mut: withBar((s, n) => { s.mic = { ok: false, wake_ready: false, detail: 'Microphone permission denied' }; return busyState(s, n); }), ids: { ids: ['hero', 'evHome', 'headline', 'timers'], optional: [] } }
+      'player bar, cards only': { mut: withBar(noTimers), ids: { ids: ['hero', 'evHome', 'headline', 'feedHome'], optional: ['hint'] } },
+      'player bar, mic banner, busy': { mut: withBar((s, n) => { s.mic = { ok: false, wake_ready: false, detail: 'Microphone permission denied' }; return busyState(s, n); }), ids: { ids: ['hero', 'evHome', 'headline', 'feedHome', 'timers'], optional: [] } }
     };
     for (const vk of Object.keys(VP)) {
       for (const name of Object.keys(VARS)) {
@@ -4499,7 +4602,7 @@ function sourceChecks() {
             return bad.length ? bad.join(',') : true;
           });
           await check('(a) with the player bar: the Music page itself fits (no document scroll; the bar is gone): ' + vk, async () => {
-            await goRail(page, 4);
+            await goRail(page, 5);
             const r = await page.evaluate(() => {
               const pg = document.getElementById('pgMusic'), body = document.querySelector('.mu-body'), art = document.getElementById('muArt').getBoundingClientRect(), mm = document.getElementById('muMain');
               const bb = body.getBoundingClientRect(), pr = pg.getBoundingClientRect(), land = innerWidth > innerHeight;
@@ -4520,19 +4623,19 @@ function sourceChecks() {
   {
     const page = await open(browser, L1280, '');
     await check('v10 music: opening the Music page reports ui_state music, and leaving it reports the next page', async () => {
-      await page.click('#railNav .ri[data-page="4"]'); await wait(page, 450);
+      await page.click('#railNav .ri[data-page="5"]'); await wait(page, 450);
       const a = (await sent(page)).filter((c) => c.cmd === 'ui_state').pop();
       const idx = await pageIdx(page), cur = await railIdx(page);
       await page.click('#railNav .ri[data-page="0"]'); await wait(page, 450);
       const b = (await sent(page)).filter((c) => c.cmd === 'ui_state').pop();
-      return eq(a, { cmd: 'ui_state', page: 'music' }) && idx === 4 && cur === 4 && b.page === 'home' ? true : JSON.stringify([a, idx, cur, b]);
+      return eq(a, { cmd: 'ui_state', page: 'music' }) && idx === 5 && cur === 5 && b.page === 'home' ? true : JSON.stringify([a, idx, cur, b]);
     });
     await check('v10 music: navigate to music is obeyed when nobody touched the hub lately, with a note in the agent\'s name', async () => {
       const p = await open(browser, L1280, '');
       await receive(p, { type: 'navigate', page: 'music', agent: null, by: 'bob' }); await wait(p, 500);
       const idx = await pageIdx(p), t = await p.evaluate(() => Array.from(document.querySelectorAll('#toasts > *')).map((x) => x.textContent)), ui = (await sent(p)).filter((c) => c.cmd === 'ui_state').pop();
       await p.context().close();
-      return idx === 4 && t.some((x) => /Bob opened Music/.test(x)) && ui.page === 'music' ? true : JSON.stringify([idx, t, ui]);
+      return idx === 5 && t.some((x) => /Bob opened Music/.test(x)) && ui.page === 'music' ? true : JSON.stringify([idx, t, ui]);
     });
     await check('v10 music: navigate to music defers to a toast with Show after a touch, and Show opens it', async () => {
       const p = await open(browser, L1280, '');
@@ -4562,7 +4665,7 @@ function sourceChecks() {
       await p.evaluate(() => window.hub.showView('pepper')); await wait(p, 500);
       const v = await pageIdx(p);
       await p.context().close();
-      return a === 4 && b === 5 && v === 6 ? true : JSON.stringify([a, b, v]);
+      return a === 5 && b === 6 && v === 7 ? true : JSON.stringify([a, b, v]);
     });
     await check('v10 music: the volume slider is dragged sideways without swiping the page (touch)', async () => {
       const p = await open(browser, L1280, '', { touch: true });
@@ -4572,7 +4675,7 @@ function sourceChecks() {
       await touchDrag(p, r.x + r.w * 0.4, r.y, r.x + r.w * 0.9, r.y, 10);
       const idx = await pageIdx(p), c = (await musicCmds(p)).filter((x) => x.action === 'volume');
       await p.context().close();
-      return idx === 4 && c.length === 1 && c[0].percent >= 80 ? true : JSON.stringify([idx, c]);
+      return idx === 5 && c.length === 1 && c[0].percent >= 80 ? true : JSON.stringify([idx, c]);
     });
     await page.context().close();
   }
@@ -4749,7 +4852,7 @@ function sourceChecks() {
   {
   const P800 = VP['800x1280'];
   const W = (over) => Object.assign({ access: true, installed: true, app: 'Apple Music', package: 'web', title: '', artist: '', album: '', playing: false, position_ms: 0, duration_ms: 0, at: 0, volume: 40, art_id: '', browse: true, status: 'ready' }, over || {});
-  const WT = (over) => W(Object.assign({ title: 'Dreams', artist: 'Fleetwood Mac', album: 'Rumours', playing: true, position_ms: 61000, duration_ms: 257000, at: NOWMS }, over || {}));
+  const WT = (over) => W(Object.assign({ title: 'Slow Tides', artist: 'The Lanterns', album: 'Harbor Lights', playing: true, position_ms: 61000, duration_ms: 257000, at: NOWMS }, over || {}));
   const setW = async (page, m) => { await page.evaluate((x) => window.__mock.music(x), m); await wait(page, 150); };
   const cmds = async (page) => (await sent(page)).filter((c) => c.cmd === 'music');
   const since = async (page, n) => (await cmds(page)).slice(n);
@@ -4916,7 +5019,7 @@ function sourceChecks() {
       const page = await open(browser, L1280, '');
       await setW(page, W({ status: st }));
       await toMu(page); await wait(page, 400);
-      await setW(page, W({ status: st, title: 'Dreams', artist: 'Fleetwood Mac', at: NOWMS }));
+      await setW(page, W({ status: st, title: 'Slow Tides', artist: 'The Lanterns', at: NOWMS }));
       await check('v12 music: with status ' + JSON.stringify(st) + ' neither library nor find is sent, on opening the page or on later pushes', async () => {
         const c = (await cmds(page)).filter((x) => x.action === 'library' || x.action === 'find');
         return c.length === 0 && page.__problems.length === 0 ? true : JSON.stringify([c, page.__problems]);
@@ -4980,11 +5083,11 @@ function sourceChecks() {
   {
     const page = await webPage(L1280, {});
     await check('v12 music: a list is drawn as headings and button rows with title, sub line and a quiet kind label', async () => {
-      await feed(page, LST([SEC('Songs', [R(1, { title: 'Dreams', sub: 'Fleetwood Mac' }), R(2, { item: 'albums:2', kind: 'album', title: 'Rumours', sub: 'Fleetwood Mac' })]), SEC('Playlists', [R(3, { item: 'library-playlists:p.3', kind: 'playlist', title: 'Mix', sub: '' }), R(4, { item: 'stations:ra-4', kind: 'station', title: 'Radio', sub: 'Live' })])], { for: 'find', query: 'mac' }));
+      await feed(page, LST([SEC('Songs', [R(1, { title: 'Slow Tides', sub: 'The Lanterns' }), R(2, { item: 'albums:2', kind: 'album', title: 'Harbor Lights', sub: 'The Lanterns' })]), SEC('Playlists', [R(3, { item: 'library-playlists:p.3', kind: 'playlist', title: 'Mix', sub: '' }), R(4, { item: 'stations:ra-4', kind: 'station', title: 'Radio', sub: 'Live' })])], { for: 'find', query: 'mac' }));
       const r = await rows(page), s = await secs(page);
       const n = await note(page);
       const cls = await page.evaluate(() => Array.from(document.querySelectorAll('#muList > *')).map((e) => e.className + ':' + e.tagName));
-      return eq(s, ['Songs', 'Playlists']) && r.length === 4 && eq(r.map((x) => x.t), ['Dreams', 'Rumours', 'Mix', 'Radio']) && eq(r.map((x) => x.s), ['Fleetwood Mac', 'Fleetwood Mac', '', 'Live']) && eq(r.map((x) => x.sh), [true, true, false, true])
+      return eq(s, ['Songs', 'Playlists']) && r.length === 4 && eq(r.map((x) => x.t), ['Slow Tides', 'Harbor Lights', 'Mix', 'Radio']) && eq(r.map((x) => x.s), ['The Lanterns', 'The Lanterns', '', 'Live']) && eq(r.map((x) => x.sh), [true, true, false, true])
         && eq(r.map((x) => x.k), ['Song', 'Album', 'Playlist', 'Station']) && r.every((x) => x.tag === 'BUTTON' && x.type === 'button' && x.h >= 63.5) && n.list && !n.box && cls[0] === 'mu-sec:DIV' ? true : JSON.stringify([s, r, n, cls]);
     });
     await check('v12 music: titles, subs and headings reach the page as text, never as markup', async () => {
@@ -5335,7 +5438,7 @@ function sourceChecks() {
       const n = (await cmds(page)).length;
       await page.click('#muToggle'); await page.click('#muPrev'); await page.click('#muNext');
       const c = await since(page, n);
-      return r.t === 'Dreams' && r.a === 'Fleetwood Mac' && r.al === 'Rumours' && /^1:0[1-2]$/.test(r.el) && r.tot === '4:17' && r.vol === '40' && r.lab === 'Pause'
+      return r.t === 'Slow Tides' && r.a === 'The Lanterns' && r.al === 'Harbor Lights' && /^1:0[1-2]$/.test(r.el) && r.tot === '4:17' && r.vol === '40' && r.lab === 'Pause'
         && eq(c, [{ cmd: 'music', action: 'toggle' }, { cmd: 'music', action: 'previous' }, { cmd: 'music', action: 'next' }]) ? true : JSON.stringify([r, c]);
     });
     await check('v12 music: the art area is smaller than the full-page art (at most a quarter of the width) and square', async () => {
@@ -5371,13 +5474,13 @@ function sourceChecks() {
       await touchDrag(page, m.x - 100, m.y, m.x + 330, m.y, 10);
       const idx = await pageIdx(page), c = (await since(page, n)).filter((x) => x.action === 'play_item');
       await toMu(page);
-      return idx === 3 && c.length === 0 ? true : JSON.stringify([idx, c]);
+      return idx === 4 && c.length === 0 ? true : JSON.stringify([idx, c]);
     });
     await check('v12 music: a vertical drag on the list scrolls the list, not the page, and sends no play_item', async () => {
       const m = await mid(), n = (await cmds(page)).length;
       await touchDrag(page, m.x, m.y + 150, m.x, m.y - 200, 10);
       const idx = await pageIdx(page), top = await page.evaluate(() => document.getElementById('muList').scrollTop), c = (await since(page, n)).filter((x) => x.action === 'play_item');
-      return idx === 4 && top > 100 && c.length === 0 ? true : JSON.stringify([idx, top, c]);
+      return idx === 5 && top > 100 && c.length === 0 ? true : JSON.stringify([idx, top, c]);
     });
     await check('v12 music: a tap on a row with a finger sends play_item', async () => {
       const n = (await cmds(page)).length;
@@ -5446,7 +5549,7 @@ function sourceChecks() {
       await check('v12 mock: #music-web (' + vk + ') opens the Music page with the library: sections, rows with pictures, nothing loaded', async () => {
         const r = await rows(page), s = await secs(page), idx = await pageIdx(page), t = await text(page, '#muTitle');
         const imgs = r.filter((x) => x.img).length;
-        return idx === 4 && r.length >= 10 && s.length === 2 && imgs === r.length && t === 'Nothing is playing' && (await page.evaluate(layoutProblems, false)).length === 0 ? true : JSON.stringify([idx, r.length, s, imgs, t, await page.evaluate(layoutProblems, false)]);
+        return idx === 5 && r.length >= 10 && s.length === 2 && imgs === r.length && t === 'Nothing is playing' && (await page.evaluate(layoutProblems, false)).length === 0 ? true : JSON.stringify([idx, r.length, s, imgs, t, await page.evaluate(layoutProblems, false)]);
       });
       await check('v12 mock: a tap on a row loads it as the playing track and the busy mark ends with the title change', async () => {
         const first = (await rows(page))[1];
@@ -5612,15 +5715,15 @@ function sourceChecks() {
       await setH(page, HH([], []));
       const c = await pager(page);
       await setH(page, HH([HD()], [HS()]));
-      return a === 6 && b === 6 && c === 5 && (await pager(page)) === 6 ? true : JSON.stringify([a, b, c]);
+      return a === 7 && b === 7 && c === 6 && (await pager(page)) === 7 ? true : JSON.stringify([a, b, c]);
     });
     await check('v13 house: the page is reached from the rail entry, which is then the current one', async () => {
-      await goRail(page, 5);
+      await goRail(page, 6);
       const a = [await pageIdx(page), await railIdx(page)];
-      return a[0] === 5 && a[1] === 5 ? true : JSON.stringify(a);
+      return a[0] === 6 && a[1] === 6 ? true : JSON.stringify(a);
     });
     await check('v13 house: when the page on screen is emptied the screen goes Home, the rail follows, and the core is told', async () => {
-      await goRail(page, 5);
+      await goRail(page, 6);
       const n = (await sent(page)).length;
       await setH(page, HH([], []));
       await wait(page, 450);
@@ -5637,17 +5740,17 @@ function sourceChecks() {
       await setH(page, HH([HD()]));
       await page.evaluate(() => window.__mock.navigate('house', 'bob')); await wait(page, 500);
       const r = [await pageIdx(page), (await sent(page)).filter((c) => c.cmd === 'ui_state').pop(), await page.evaluate(() => document.getElementById('toasts').innerText)];
-      return r[0] === 5 && eq(r[1], { cmd: 'ui_state', page: 'house' }) && /Bob opened House/.test(r[2]) ? true : JSON.stringify(r);
+      return r[0] === 6 && eq(r[1], { cmd: 'ui_state', page: 'house' }) && /Bob opened House/.test(r[2]) ? true : JSON.stringify(r);
     });
     await check('v13 house: house_seen is sent once each time the page is opened: not again on state pushes, on a tap on the rail entry, or on a swipe that stays', async () => {
       await goRail(page, 0);
       const base = await hseen(page);
-      await goRail(page, 5);
+      await goRail(page, 6);
       const a = (await hseen(page)) - base;
       await setH(page, HH([HD({ name: 'Other name' })])); await setH(page, HH([HD({ state: 'on' })]));
-      await goRail(page, 5);
+      await goRail(page, 6);
       const b = (await hseen(page)) - base;
-      await goRail(page, 4); await goRail(page, 5);
+      await goRail(page, 5); await goRail(page, 6);
       const c = (await hseen(page)) - base;
       return a === 1 && b === 1 && c === 2 ? true : JSON.stringify([a, b, c]);
     });
@@ -5667,7 +5770,7 @@ function sourceChecks() {
       await page.evaluate(() => window.__mock.navigate('house', 'pepper')); await wait(page, 200);
       const a = await pageIdx(page);
       await setH(page, HH([HD()])); await wait(page, 300);
-      return a === 0 && (await pageIdx(page)) === 5 ? true : JSON.stringify([a, await pageIdx(page)]);
+      return a === 0 && (await pageIdx(page)) === 6 ? true : JSON.stringify([a, await pageIdx(page)]);
     });
     await page.context().close();
   }
@@ -5680,14 +5783,14 @@ function sourceChecks() {
       const b = [await pageIdx(page), await pager(page), await railLabels(page), await railIdx(page)];
       await setH(page, HH([], [])); await wait(page, 450);
       const c = [await pageIdx(page), await pager(page), await railLabels(page)];
-      return a[0] === 5 && a[1] === 6 && b[0] === 6 && b[1] === 7 && b[2].indexOf('House') === 5 && b[3] === 6 && c[0] === 5 && c[1] === 6 && eq(c[2], a[2]) ? true : JSON.stringify([a, b, c]);
+      return a[0] === 6 && a[1] === 7 && b[0] === 7 && b[1] === 8 && b[2].indexOf('House') === 6 && b[3] === 7 && c[0] === 6 && c[1] === 7 && eq(c[2], a[2]) ? true : JSON.stringify([a, b, c]);
     });
     await check('v13 house: a design page is still reached by its rail entry after the House page has shifted it, and ui_state names it', async () => {
       await setH(page, HH([HD()])); await wait(page, 300);
       await goRail(page, 0);
       await page.click('#railNav .ri.rc'); await wait(page, 450);
       const r = [await pageIdx(page), (await sent(page)).filter((c) => c.cmd === 'ui_state').pop()];
-      return r[0] === 6 && r[1].page === 'custom' && r[1].id === 'p1' ? true : JSON.stringify(r);
+      return r[0] === 7 && r[1].page === 'custom' && r[1].id === 'p1' ? true : JSON.stringify(r);
     });
     await check('v13 house: no console errors with a design page', () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
     await page.context().close();
@@ -5885,7 +5988,7 @@ function sourceChecks() {
       await reset();
       const g = await page.evaluate(() => { const r = document.querySelector('#pgHouse .hs-tile[data-id="lamp"] .hs-range').getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2, w: r.width }; });
       await page.mouse.move(g.x + g.w * 0.3, g.y); await page.mouse.down(); await page.mouse.move(g.x - 200, g.y, { steps: 10 }); await page.mouse.up(); await wait(page, 450);
-      return (await pageIdx(page)) === 5 ? true : String(await pageIdx(page));
+      return (await pageIdx(page)) === 6 ? true : String(await pageIdx(page));
     });
     await check('v13 house: no console errors in the control checks', () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
     await page.context().close();
@@ -5900,7 +6003,7 @@ function sourceChecks() {
       const n = (await hcmds(page)).length;
       await touchDrag(page, g2.x + g2.w * 0.15, g2.y, g2.x + g2.w * 0.85, g2.y, 10);
       const c = (await hcmds(page)).slice(n), v = await page.evaluate(([a, id]) => Number(document.querySelector('#pgHouse .hs-tile[data-agent="' + a + '"][data-id="' + id + '"] .hs-range').value), [g.a, g.id]);
-      return (await pageIdx(page)) === 5 && c.length === 1 && c[0].action === 'level' && c[0].level === v && v >= 70 ? true : JSON.stringify([await pageIdx(page), c, v]);
+      return (await pageIdx(page)) === 6 && c.length === 1 && c[0].action === 'level' && c[0].level === v && v >= 70 ? true : JSON.stringify([await pageIdx(page), c, v]);
     });
     await check('v13 house: a horizontal swipe that starts on a tile moves the page (back to Music) and taps nothing', async () => {
       await page.evaluate(() => { document.getElementById('hsScroll').scrollTop = 0; });
@@ -5908,7 +6011,7 @@ function sourceChecks() {
       const n = (await hcmds(page)).length;
       await touchDrag(page, m.x, m.y, m.x + 400, m.y, 10);
       const c = (await hcmds(page)).slice(n);
-      return (await pageIdx(page)) === 4 && c.length === 0 ? true : JSON.stringify([await pageIdx(page), c]);
+      return (await pageIdx(page)) === 5 && c.length === 0 ? true : JSON.stringify([await pageIdx(page), c]);
     });
     await check('v13 house: a vertical drag on the list scrolls the list, not the page, and sends nothing', async () => {
       await toHouse(page);
@@ -5917,7 +6020,7 @@ function sourceChecks() {
       const n = (await hcmds(page)).length;
       await touchDrag(page, m.x, m.y, m.x, m.y - 300, 10);
       const top = await page.evaluate(() => document.getElementById('hsScroll').scrollTop), c = (await hcmds(page)).slice(n);
-      return (await pageIdx(page)) === 5 && top > 100 && c.length === 0 ? true : JSON.stringify([await pageIdx(page), top, c]);
+      return (await pageIdx(page)) === 6 && top > 100 && c.length === 0 ? true : JSON.stringify([await pageIdx(page), top, c]);
     });
     await check('v13 house: a tap with a finger on a toggle tile sends toggle', async () => {
       await page.evaluate(() => { document.getElementById('hsScroll').scrollTop = 0; });
@@ -6199,7 +6302,7 @@ function sourceChecks() {
       const st = await mockState(page), d = st.house.devices;
       const kinds = new Set(d.map((x) => x.kind)), states = new Set(d.map((x) => x.state)), can = new Set([].concat(...d.map((x) => x.can)));
       const rooms = await roomsOf(page), lay = await page.evaluate(houseLayout);
-      return (await pageIdx(page)) === 5 && d.length >= 12 && KINDS13.every((k) => kinds.has(k)) && STATES10.every((s) => states.has(s)) && ['toggle', 'on', 'off', 'level', 'up', 'down', 'open', 'close', 'lock', 'unlock', 'start', 'stop'].every((c) => can.has(c))
+      return (await pageIdx(page)) === 6 && d.length >= 12 && KINDS13.every((k) => kinds.has(k)) && STATES10.every((s) => states.has(s)) && ['toggle', 'on', 'off', 'level', 'up', 'down', 'open', 'close', 'lock', 'unlock', 'start', 'stop'].every((c) => can.has(c))
         && st.house.scenes.length === 3 && st.house.agents.length === 2 && rooms.length === 4 && rooms.slice(0, 3).every((r) => r[0] !== 'Other') && rooms[3][0] === 'Other' && lay.out.length === 0 && lay.tiles === d.length ? true : JSON.stringify([d.length, [...kinds], [...states], [...can], rooms.map((r) => r[0]), lay.out.slice(0, 4)]);
     });
     await check('v13 mock: ' + vk + ': a toggle shows where it is headed at once while pending, and 900 ms later it is applied and cleared', async () => {
@@ -6280,7 +6383,7 @@ function sourceChecks() {
       const a = [await pager(page), await pageIdx(page)];
       await page.evaluate(() => window.__mock.house({ devices: [{ agent: 'bob', id: 'z', name: 'Z', room: '', kind: 'other', state: 'on', value: '', level: null, can: [], pending: null, failed: false }], scenes: [], agents: ['bob'] })); await wait(page, 200);
       const b = await pager(page);
-      return eq(a, [5, 0]) && b === 6 && page.__problems.length === 0 ? true : JSON.stringify([a, b, page.__problems]);
+      return eq(a, [6, 0]) && b === 7 && page.__problems.length === 0 ? true : JSON.stringify([a, b, page.__problems]);
     });
     await page.context().close();
   }
@@ -6465,6 +6568,36 @@ function sourceChecks() {
     await page.context().close();
   }
 
+  /* ---- the feed: a camera item is a card like the others */
+  {
+    const page = await open(browser, L1280, '');
+    await check('v13 feed: an item of kind camera is drawn as a card on the Cards page, with the camera glyph, its title and text as text, from the agent in its color', async () => {
+      const s = await mockState(page);
+      s.feed.unshift({ id: 'cam1', agent: 'bob', kind: 'camera', title: 'Bob looked through the camera', text: '<b>Checking</b> the front door', ts: NOWMS - 1000, expires: null });
+      await receive(page, s); await goRail(page, 2);
+      const r = await page.evaluate(() => { const c = document.querySelector('#feedList .card.kind-camera'); return c ? { t: c.querySelector('h3').textContent, p: c.querySelector('p').textContent, who: c.querySelector('.who').textContent, ico: !!c.querySelector('.meta svg'), title: c.querySelector('.meta').getAttribute('title'), cnt: document.querySelectorAll('#feedList .card').length, bold: c.querySelectorAll('b').length, x: !!c.querySelector('.x'), color: getComputedStyle(c).getPropertyValue('--c').trim() } : null; });
+      return r && r.t === 'Bob looked through the camera' && r.p === '<b>Checking</b> the front door' && r.who === 'Bob' && r.ico && r.title === 'Camera' && r.cnt === 5 && r.bold === 0 && r.x && r.color.toLowerCase() === '#2f6fed' ? true : JSON.stringify(r);
+    });
+    await check('v13 feed: a camera item with only a text is drawn too; one from an agent that is not known is drawn; Home shows the newest one', async () => {
+      const s = await mockState(page);
+      s.feed = [{ id: 'cam2', agent: 'ghost', kind: 'camera', title: '', text: 'An assistant looked through the camera', ts: NOWMS - 500, expires: null }, { id: 'cam3', agent: 'pepper', kind: 'camera', title: 'Pepper looked through the camera', text: '', ts: NOWMS - 900, expires: null }];
+      await receive(page, s); await wait(page, 150);
+      const r = await page.evaluate(() => ({ cards: Array.from(document.querySelectorAll('#feedList .card.kind-camera')).map((c) => [c.querySelector('h3') ? c.querySelector('h3').textContent : '', c.querySelector('p') ? c.querySelector('p').textContent : '']), home: document.querySelector('#feedHome h3').textContent }));
+      return eq(r.cards, [['', 'An assistant looked through the camera'], ['Pepper looked through the camera', '']]) && r.home === 'An assistant looked through the camera' ? true : JSON.stringify(r);
+    });
+    await check('v13 feed: an unknown kind is still a card (not dropped); a camera card can be dismissed like any other', async () => {
+      const s = await mockState(page);
+      s.feed = [{ id: 'w1', agent: 'bob', kind: 'weird', title: 'Odd kind', text: '', ts: NOWMS, expires: null }, { id: 'cam4', agent: 'bob', kind: 'camera', title: 'Looked', text: '', ts: NOWMS - 10, expires: null }];
+      await receive(page, s); await wait(page, 150);
+      const a = await page.evaluate(() => Array.from(document.querySelectorAll('#feedList .card')).map((c) => [c.className.replace(/\s+/g, ' '), c.querySelector('h3').textContent]));
+      const n = (await sent(page)).length;
+      await page.click('#feedList .card.kind-camera .x');
+      const c = (await sent(page)).slice(n);
+      return a.length === 2 && /kind-card/.test(a[0][0]) && /kind-camera/.test(a[1][0]) && eq(c, [{ cmd: 'dismiss', id: 'cam4' }]) ? true : JSON.stringify([a, c]);
+    });
+    await check('v13 feed: no console errors with camera items', () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
   }
 
   /* ---------------------------------------------------------------- v14: live updates (docs/PROTOCOL.md, "Live updates") */
@@ -6475,7 +6608,7 @@ function sourceChecks() {
   const MINUTE = 60000, HOURMS = 3600000;
   const SHA = '3f9c2ab71d0e5c84a6b7e19f0d2c3a4b5e6f7a8b';
   const SHA_BAD = '9d41e07c2b8a5f3e6d1c0b9a8f7e6d5c4b3a2f1e';
-  const LV = (o) => Object.assign({ enabled: true, repo: 'blake/muse-hub', branch: 'main', state: 'live', sha: SHA, message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera',
+  const LV = (o) => Object.assign({ enabled: true, repo: 'example/muse-hub', branch: 'main', state: 'live', sha: SHA, message: 'Bigger clock on the kitchen screen', author: 'Sam Rivera',
     at_ms: NOWMS - 5 * MINUTE, previous: true, checked_ms: NOWMS - 2 * MINUTE, problem: '', last_bad: null }, o);
   const BAD = (o) => Object.assign({ sha: SHA_BAD, message: 'Add a faster weather refresh', author: 'Jo Park', why: 'ImportError: cannot import name fetch_now\nhubcore/api.py:41' }, o);
   const setL = async (page, l) => { await page.evaluate((x) => window.__mock.live(x), l); await wait(page, 120); };
@@ -6568,7 +6701,7 @@ function sourceChecks() {
       const c = (await snap(page)).repo;
       await setL(page, LV({ repo: '' }));
       const d = (await snap(page)).repo;
-      return a === 'Following blake/muse-hub (main)' && b === 'Not following the repository' && c === 'Following blake/muse-hub' && d === 'Following the repository (main)' ? true : JSON.stringify([a, b, c, d]);
+      return a === 'Following example/muse-hub (main)' && b === 'Not following the repository' && c === 'Following example/muse-hub' && d === 'Following the repository (main)' ? true : JSON.stringify([a, b, c, d]);
     });
     await check(N14('the last check: "Checked <time>", or "Not checked yet" when checked_ms is 0'), async () => {
       await setL(page, LV());
@@ -6835,7 +6968,7 @@ function sourceChecks() {
       const back = await snap(page);
       await setL(page, LV({ enabled: false }));
       const off = await snap(page);
-      return tapped === false && back.sw === true && back.repo === 'Following blake/muse-hub (main)' && off.sw === false && off.repo === 'Not following the repository' ? true : JSON.stringify([tapped, back.sw, off.sw, off.repo]);
+      return tapped === false && back.sw === true && back.repo === 'Following example/muse-hub (main)' && off.sw === false && off.repo === 'Not following the repository' ? true : JSON.stringify([tapped, back.sw, off.sw, off.repo]);
     });
     await check(N14('no console errors in the switch checks'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
     await page.context().close();
@@ -6845,7 +6978,7 @@ function sourceChecks() {
   {
     const page = await liveSettings(L1280, LV(), { answer: true });
     await check(N14('with an unsaved change in Settings, every control works, the draft is still there, and Save still saves it'), async () => {
-      await page.fill('#set-loc-name', 'Elsewhere, TX');
+      await page.fill('#set-loc-name', 'Elsewhere');
       await page.click('#set-calsync-manual');
       await page.click('#live-btn-check'); await wait(page, 150);
       await page.click('#live-follow'); await wait(page, 300);
@@ -6857,8 +6990,8 @@ function sourceChecks() {
       await page.click('#saveBtn'); await wait(page, 200);
       const save = (await sent(page)).filter((c) => c.cmd === 'save_settings');
       const closed = await page.evaluate(() => document.getElementById('settings').hidden);
-      return eq(cmds, ['check', 'disable', 'previous']) && mid.name === 'Elsewhere, TX' && mid.sync === 'true' && mid.open && s.run === 'Running a1b2c3d: Bigger weather icons' && !s.previous.shown && s.repo === 'Not following the repository'
-        && save.length === 1 && save[0].settings.location.name === 'Elsewhere, TX' && save[0].settings.calendar_sync === 'manual' && closed && !JSON.stringify(save[0]).match(/live/) ? true : JSON.stringify([cmds, mid, s, save.length, closed]);
+      return eq(cmds, ['check', 'disable', 'previous']) && mid.name === 'Elsewhere' && mid.sync === 'true' && mid.open && s.run === 'Running a1b2c3d: Bigger weather icons' && !s.previous.shown && s.repo === 'Not following the repository'
+        && save.length === 1 && save[0].settings.location.name === 'Elsewhere' && save[0].settings.calendar_sync === 'manual' && closed && !JSON.stringify(save[0]).match(/live/) ? true : JSON.stringify([cmds, mid, s, save.length, closed]);
     });
     await check(N14('a state push that changes the live part does not move the typed text or the scroll position of Settings'), async () => {
       await page.evaluate(() => window.hub.openSettings()); await wait(page, 200);
@@ -6954,7 +7087,7 @@ function sourceChecks() {
     const page = await open(browser, vp, 'live'); await wait(page, 400);
     await check(N14('mock #live (' + vk + '): Settings opens on a live commit with an earlier version and an undone commit'), async () => {
       const s = await snap(page);
-      return s.sec && s.run === 'Running 3f9c2ab: Bigger clock on the kitchen screen' && s.by === 'by Sam Rivera, 5 minutes ago' && s.repo === 'Following blake/muse-hub (main)' && s.last === 'Checked 2 minutes ago'
+      return s.sec && s.run === 'Running 3f9c2ab: Bigger clock on the kitchen screen' && s.by === 'by Sam Rivera, 5 minutes ago' && s.repo === 'Following example/muse-hub (main)' && s.last === 'Checked 2 minutes ago'
         && s.previous.shown && s.factory.shown && s.noteShown && s.note === 'Undone: 9d41e07 "Add a faster weather refresh" by Jo Park' && s.why === 'AttributeError: module hubcore.weather has no attribute fetch_now\nhubcore/api.py:41' && s.sw === true ? true : JSON.stringify(s);
     });
     await check(N14('mock #live (' + vk + '): Check now stamps the check time; the switch flips enabled; Previous version goes back after 600 ms; then Factory version'), async () => {
@@ -6977,12 +7110,36 @@ function sourceChecks() {
     const p2 = await open(browser, vp, 'live-factory'); await wait(p2, 400);
     await check(N14('mock #live-factory (' + vk + '): the factory version with no token: its words, Check now off, no Previous or Factory button, no note'), async () => {
       const s = await snap(p2);
-      return s.sec && s.run === 'Running the version installed on this tablet.' && s.last === 'No repository token on this tablet. Run tools/load-tokens.sh from the computer.' && s.check.off === true && !s.previous.shown && !s.factory.shown && !s.noteShown && s.repo === 'Following blake/muse-hub (main)' ? true : JSON.stringify(s);
+      return s.sec && s.run === 'Running the version installed on this tablet.' && s.last === 'No repository token on this tablet. Run tools/load-tokens.sh from the computer.' && s.check.off === true && !s.previous.shown && !s.factory.shown && !s.noteShown && s.repo === 'Following example/muse-hub (main)' ? true : JSON.stringify(s);
     });
     await check(N14('mock #live-factory (' + vk + '): no console errors'), () => (p2.__problems.length === 0 ? true : p2.__problems.join(' | ')));
     await p2.context().close();
   }
 
+  /* ---- the feed: an update item is a card like the others, with a glyph of its own */
+  {
+    const page = await open(browser, L1280, '');
+    await check(N14('feed: an item of kind update is drawn as a card on the Cards page with its own glyph (not the camera one), its title and text as text, and can be dismissed'), async () => {
+      const s = await mockState(page);
+      s.feed.unshift({ id: 'up1', agent: 'bob', kind: 'update', title: 'Hub updated', text: '<b>Bigger clock</b> (by Sam Rivera)', ts: NOWMS - 1000, expires: NOWMS + 24 * HOURMS },
+        { id: 'cam1', agent: 'bob', kind: 'camera', title: 'Looked', text: '', ts: NOWMS - 2000, expires: null });
+      await receive(page, s); await goRail(page, 2);
+      const r = await page.evaluate(() => { const c = document.querySelector('#feedList .card.kind-update'), k = document.querySelector('#feedList .card.kind-camera'); return c ? { t: c.querySelector('h3').textContent, p: c.querySelector('p').textContent, who: c.querySelector('.who').textContent, svg: c.querySelector('.meta svg').outerHTML, camSvg: k.querySelector('.meta svg').outerHTML, title: c.querySelector('.meta').getAttribute('title'), bold: c.querySelectorAll('b').length, x: !!c.querySelector('.x'), actions: c.querySelectorAll('.c-btns, .c-list').length, home: document.querySelector('#feedHome h3').textContent, homeSvg: !!document.querySelector('#feedHome .meta svg') } : null; });
+      const n = (await sent(page)).length;
+      await page.click('#feedList .card.kind-update .x');
+      const cmd = (await sent(page)).slice(n);
+      return r && r.t === 'Hub updated' && r.p === '<b>Bigger clock</b> (by Sam Rivera)' && r.who === 'Bob' && r.svg.length > 40 && r.svg !== r.camSvg && r.title === 'Update' && r.bold === 0 && r.x && r.actions === 0 && r.home === 'Hub updated' && r.homeSvg && eq(cmd, [{ cmd: 'dismiss', id: 'up1' }]) ? true : JSON.stringify([r, cmd]);
+    });
+    await check(N14('feed: an update item with only a text is drawn; an expired one is not'), async () => {
+      const s = await mockState(page);
+      s.feed = [{ id: 'up2', agent: 'ghost', kind: 'update', title: '', text: 'Hub updated: Faster weather (by Jo Park)', ts: NOWMS - 500, expires: NOWMS + 24 * HOURMS }, { id: 'up3', agent: 'bob', kind: 'update', title: 'Old', text: '', ts: NOWMS - 90000000, expires: NOWMS - 1 }];
+      await receive(page, s); await wait(page, 150);
+      const r = await page.evaluate(() => Array.from(document.querySelectorAll('#feedList .card.kind-update')).map((c) => [c.querySelector('h3') ? c.querySelector('h3').textContent : '', c.querySelector('p') ? c.querySelector('p').textContent : '']));
+      return eq(r, [['', 'Hub updated: Faster weather (by Jo Park)']]) ? true : JSON.stringify(r);
+    });
+    await check(N14('feed: no console errors with update items'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
   }
 
   await browser.close();

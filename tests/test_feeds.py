@@ -30,17 +30,17 @@ def test_weather_keeps_only_future_hours_and_the_next_five_days():
                   "temperature_2m_min": [60.7, 59, 58, 57, 56, 55],
                   "weather_code": [3, 0, 1, 2, 61, 95]},
     }
-    weather = feeds.parse_weather(data, "Austin, TX", "F", now * 1000)
+    weather = feeds.parse_weather(data, "Springfield, IL", "F", now * 1000)
     assert (weather["temp"], weather["summary"], weather["is_day"]) == (72, "Overcast", False)
     assert (weather["high"], weather["low"]) == (80, 61)
     assert len(weather["hourly"]) == 8 and weather["hourly"][0] == {"ts": (now + 600) * 1000, "temp": 70, "code": 2}
     assert [d["high"] for d in weather["daily"]] == [79, 78, 77, 76, 75]
-    assert "temperature_unit=celsius" in feeds.weather_url(30.27, -97.74, "C")
+    assert "temperature_unit=celsius" in feeds.weather_url(39.78, -89.65, "C")
     assert weather["sunrise"] is None and weather["sunset"] is None      # absent in this payload
     data["daily"]["sunrise"], data["daily"]["sunset"] = [now - 20000, now + 66400], [now + 20000, now + 106400]
-    dated = feeds.parse_weather(data, "Austin, TX", "F", now * 1000)
+    dated = feeds.parse_weather(data, "Springfield, IL", "F", now * 1000)
     assert (dated["sunrise"], dated["sunset"]) == ((now - 20000) * 1000, (now + 20000) * 1000)
-    assert "sunrise" in feeds.weather_url(30.27, -97.74, "F")
+    assert "sunrise" in feeds.weather_url(39.78, -89.65, "F")
 
 
 def test_only_https_is_fetched():
@@ -118,7 +118,7 @@ def parse(text, window=WEEK):
 def test_timed_all_day_utc_and_folded_events():
     events = parse(ics(
         ["UID:1", "SUMMARY:Football\\, home game", "DTSTART;TZID=America/Chicago:20261120T193000",
-         "DTEND;TZID=America/Chicago:20261120T220000", "LOCATION:Lake Travis HS"],
+         "DTEND;TZID=America/Chicago:20261120T220000", "LOCATION:Ridgeview HS"],
         ["UID:2", "SUMMARY:Trash day", "DTSTART;VALUE=DATE:20261116", "DTEND;VALUE=DATE:20261117"],
         ["UID:3", "SUMMARY:Call with a very long", "  title", "DTSTART:20261115T150000Z", "DURATION:PT45M",
          "BEGIN:VALARM", "TRIGGER:-PT10M", "SUMMARY:alarm text must not leak", "END:VALARM"],
@@ -133,7 +133,7 @@ def test_timed_all_day_utc_and_folded_events():
         ("New York lunch", "2026-11-17 11:00", "2026-11-17 12:00", False),
         ("Football, home game", "2026-11-20 19:30", "2026-11-20 22:00", False),
     ]
-    assert events[3]["location"] == "Lake Travis HS" and events[0]["calendar"] == "Family"
+    assert events[3]["location"] == "Ridgeview HS" and events[0]["calendar"] == "Family"
 
 
 def test_weekly_rule_with_byday_exdate_and_an_edited_instance():

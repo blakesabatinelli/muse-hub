@@ -27,12 +27,15 @@ const path = require('path');
     check(errors.length === 0, `${name}: no script errors ${errors.join(' | ')}`);
     check(await page.evaluate(() => window.__sent.some(m => m.cmd === 'get_state')), `${name}: UI asked the core for state`);
     check(await page.evaluate(() => typeof window.__mock === 'undefined'), `${name}: mock data not loaded`);
-    check(text.includes('Bob') && text.includes('Pepper'), `${name}: both agents shown`);
+    const names = state.agents.map(a => a.name);
+    check(names.length === 2 && names.every(n => text.includes(n)), `${name}: both agents shown by name (${names.join(', ')})`);
+    if (name === 'first_run') check(names[0] === 'Assistant' && names[1] === 'Second assistant' && !/\ba1\b|\ba2\b/.test(text) && state.settings.location.lat === null && state.weather === null,
+      'first_run: default names, the slot ids never shown, no location and no weather');
     if (name === 'fresh') check(/set up/i.test(text), 'fresh: unpaired agents invite setup');
     if (name === 'pairing') check(text.includes(state.pairing.ble_name), 'pairing: Bluetooth name shown');
     if (name === 'call') check(/listening/i.test(text) && /end/i.test(text), 'call: overlay shows phase and End');
     if (name === 'busy') {
-      const pepper = state.agents.find(a => a.id === 'pepper');
+      const pepper = state.agents.find(a => a.name === 'Pepper');
       check(pepper.calendar.status === 'ok' && pepper.calendar.count === 2, 'busy: core reports Pepper supplied 2 events');
       check(state.calendar.calendars.some(c => c.source === 'agent' && c.name === "Pepper's calendar"), 'busy: legend has the agent calendar');
     }
@@ -59,7 +62,7 @@ const path = require('path');
         views: Array.from(document.querySelectorAll('#glance .gl.view')).map(v => v.textContent),
         rail: Array.from(document.querySelectorAll('#railNav .rv')).map(b => b.textContent.trim())
       }));
-      check(home.tiles.length === state.tiles.length && home.tiles.some(t => t.includes('Trash') && t.includes('Tonight')) && home.tiles.some(t => t.includes('Game') && t.includes('7:00 pm') && t.includes('Lake Travis at home')), `${name}: Home shows both tiles`);
+      check(home.tiles.length === state.tiles.length && home.tiles.some(t => /trash/i.test(t) && t.includes('Tonight')) && home.tiles.some(t => /game/i.test(t) && t.includes('7:00 pm') && t.includes('Ridgeview at home')), `${name}: Home shows both tiles ${JSON.stringify(home.tiles)}`);
       check(home.views.some(v => v.includes('Weeknight tacos')) && home.rail.some(v => v.includes('Weeknight tacos')), `${name}: Home row and rail entry for the view`);
       const cards = await page.evaluate(() => ({
         btns: Array.from(document.querySelectorAll('#feedList .c-btns .btn')).map(b => b.textContent),
@@ -68,7 +71,7 @@ const path = require('path');
       }));
       check(cards.btns.join('|') === 'Yes|Not tonight', `${name}: card buttons Yes and Not tonight`);
       check(cards.checks.length === 2 && cards.checks[0].includes('Limes'), `${name}: card checklist rows`);
-      check(cards.handoff.length === 1 && cards.handoff[0].includes('From Bob') && cards.handoff[0].includes('For Jinna'), `${name}: handoff card from Bob`);
+      check(cards.handoff.length === 1 && cards.handoff[0].includes('From Bob') && cards.handoff[0].includes('Pickup plan'), `${name}: handoff card from Bob`);
       // The core emits navigate before the state that carries the new view; here it arrives after, which must work as well.
       for (const m of states.messages || []) await page.evaluate(x => window.hub.receive(JSON.stringify(x)), m);
       await page.waitForTimeout(500);
@@ -77,8 +80,8 @@ const path = require('path');
         blocks: document.querySelectorAll('#vBlocks > .vb').length, text: document.getElementById('vBlocks').innerText
       }));
       check(v.pg === '7' && v.title === 'Weeknight tacos' && v.from === 'from Pepper', `${name}: navigate opens the view`);
-      check(v.blocks === state.views[0].blocks.length && v.text.includes('Tacos for four') && v.text.includes('Step 1 of 2') && v.text.includes('Ground beef') && v.text.includes('Clayton'), `${name}: every block of the view is drawn`);
-      check(await page.evaluate(() => window.__sent.some(m => m.cmd === 'ui_state' && m.page === 'view' && m.agent === 'pepper')), `${name}: ui_state reports the view`);
+      check(v.blocks === state.views[0].blocks.length && v.text.includes('Tacos for four') && /step 1 of 2/i.test(v.text) && v.text.includes('Ground beef') && v.text.includes('Sam'), `${name}: every block of the view is drawn ${v.blocks} ${JSON.stringify(v.text.slice(0,300))}`);
+      check(await page.evaluate(id => window.__sent.some(m => m.cmd === 'ui_state' && m.page === 'view' && m.agent === id), state.agents.find(a => a.name === 'Pepper').id), `${name}: ui_state reports the view`);
     } else {
       const p = await page.evaluate(() => ({ hidden: document.getElementById('prompt').hidden, t: document.getElementById('pmTitle').textContent, r: document.getElementById('pmReason').textContent, b: Array.from(document.querySelectorAll('#pmBtns button')).map(x => x.textContent) }));
       check(!p.hidden && p.t === 'Bob has a question' && p.r === state.prompt.reason && p.b.join('|') === 'Talk|Not now', `${name}: prompt shown with Talk and Not now`);
@@ -309,7 +312,7 @@ const path = require('path');
       text: document.querySelector('.pg-custom').innerText.replace(/\s+/g, ' '), spill: Array.from(document.querySelectorAll('.pg-custom .w')).filter(n => n.scrollWidth - n.clientWidth > 1 || n.scrollHeight - n.clientHeight > 1).length,
       ui: window.__sent.filter(m => m.cmd === 'ui_state').pop() }));
     check(c.kinds.join() === 'block,block,note,news,today' && c.idx === '7' && c.ui.page === 'custom' && c.ui.id === pid, 'designed: the custom page draws its 5 widgets (figures, countdown, note, news, today) and ui_state says custom with its id');
-    check(/Kickoff/.test(c.text) && /Lake Travis/.test(c.text) && /8-1/.test(c.text) && /Westlake/.test(c.text) && /Friday night/.test(c.text) && /Leave by 6:15/.test(c.text) && /Today|Coming up/.test(c.text) && c.spill === 0, 'designed: the page shows the figures, the countdown, the note, the quiet news state and Today');
+    check(/kickoff/i.test(c.text) && /Ridgeview/i.test(c.text) && /8-1/.test(c.text) && /Fairfield/i.test(c.text) && /Friday night/.test(c.text) && /Leave by 6:15/.test(c.text) && /today|coming up/i.test(c.text) && c.spill === 0, 'designed: the page shows the figures, the countdown, the note, the quiet news state and Today');
     await page.screenshot({ path: path.resolve(__dirname, 'shots/contract-designed-page.png') });
     await page.evaluate(() => window.hub.goPage('home'));
     await page.screenshot({ path: path.resolve(__dirname, 'shots/contract-designed.png') });

@@ -5,10 +5,12 @@
 #   tools/load-tokens.sh                 reads local/sdk-tokens.env
 #   tools/load-tokens.sh path/to/file
 #
-# The file holds one line per agent slot:
-#   BOB_SDK_TOKEN=mgst_...
-#   PEPPER_SDK_TOKEN=mgst_...
-# (the slots are bob and pepper whatever the agents are called on screen).
+# The file holds one line per assistant slot:
+#   AGENT1_SDK_TOKEN=mgst_...
+#   AGENT2_SDK_TOKEN=mgst_...
+# Slot 1 is the first assistant in Settings, slot 2 the second, whatever you
+# named them. (BOB_SDK_TOKEN and PEPPER_SDK_TOKEN, the names this file used
+# before, still work for slots 1 and 2.)
 # Keep that file out of anything you share: local/ is not part of the
 # project archive. Tokens are never printed. ./build.sh --install runs this
 # when the file exists.
@@ -23,23 +25,36 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 "$ADB" get-state >/dev/null 2>&1 || die "No tablet found over adb."
 in_app() { "$ADB" shell "run-as $PKG sh -c '$1'"; }
 
+value() { grep -E "^[[:space:]]*$1=" "$FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]"'"'"'' || true; }
+# Which folder under files/agents a slot lives in. An app not yet updated past the old slot
+# names still has bob/pepper there; it moves them on its next start, so write where they are.
+slot_dir() {
+  in_app "if [ -d files/agents/$1 ]; then echo $1; elif [ -d files/agents/$2 ]; then echo $2; else echo $1; fi" | tr -d '[:space:]'
+}
+
 changed=0
-for slot in bob pepper; do
-  key="$(printf '%s' "$slot" | tr '[:lower:]' '[:upper:]')_SDK_TOKEN"
-  token="$(grep -E "^[[:space:]]*$key=" "$FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]"'"'"'' || true)"
+# slot id, token name, old token name, old slot folder, what to call it here
+for spec in "a1 AGENT1_SDK_TOKEN BOB_SDK_TOKEN bob agent-1" "a2 AGENT2_SDK_TOKEN PEPPER_SDK_TOKEN pepper agent-2"; do
+  read -r slot key old_key old_slot label <<<"$spec"
+  token="$(value "$key")"
   if [ -z "$token" ]; then
-    echo "$slot: no $key line in $FILE, left alone."
+    token="$(value "$old_key")"
+    if [ -n "$token" ]; then echo "$label: $old_key is an old name; rename it to $key in $FILE."; fi
+  fi
+  if [ -z "$token" ]; then
+    echo "$label: no $key line in $FILE, left alone."
     continue
   fi
   printf '%s' "$token" | grep -Eq '^mgst_[A-Za-z0-9_-]{43}$' \
     || die "$key does not look like an SDK token (mgst_ plus 43 characters)."
-  current="$(in_app "cat files/agents/$slot/sdk_token 2>/dev/null" | tr -d '[:space:]' || true)"
+  dir="files/agents/$(slot_dir "$slot" "$old_slot")"
+  current="$(in_app "cat $dir/sdk_token 2>/dev/null" | tr -d '[:space:]' || true)"
   if [ "$current" = "$token" ]; then
-    echo "$slot: token already on the tablet."
+    echo "$label: token already on the tablet."
     continue
   fi
-  in_app "mkdir -p files/agents/$slot && cat > files/agents/$slot/sdk_token && chmod 600 files/agents/$slot/sdk_token" <<<"$token"
-  echo "$slot: token saved."
+  in_app "mkdir -p $dir && cat > $dir/sdk_token && chmod 600 $dir/sdk_token" <<<"$token"
+  echo "$label: token saved."
   changed=1
 done
 
@@ -48,7 +63,6 @@ done
 #   HUB_REPO_TOKEN=github_pat_...     fine-grained, Contents: Read-only, this repository only
 #   HUB_REPO=owner/name               optional
 #   HUB_BRANCH=main                   optional
-value() { grep -E "^[[:space:]]*$1=" "$FILE" | tail -1 | cut -d= -f2- | tr -d '[:space:]"'"'"'' || true; }
 repo_token="$(value HUB_REPO_TOKEN)"
 if [ -n "$repo_token" ]; then
   printf '%s' "$repo_token" | grep -Eq '^(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})$' \
@@ -78,5 +92,5 @@ fi
 if [ "$changed" = 1 ]; then
   "$ADB" shell am force-stop "$PKG"
   "$ADB" shell am start -n "$PKG/.MainActivity" >/dev/null
-  echo "Muse Hub restarted. If an agent now shows an error, unpair it in Settings and pair it again."
+  echo "Muse Hub restarted. If an assistant now shows an error, unpair it in Settings and pair it again."
 fi

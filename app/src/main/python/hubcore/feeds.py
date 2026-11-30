@@ -23,7 +23,7 @@ except ImportError:      # pragma: no cover - Python 3.8
 from musegadget import tls
 
 MAX_BYTES = 2 * 1024 * 1024
-USER_AGENT = "MuseHub/0.3 (personal home display; RSS and calendar reader)"
+USER_AGENT = "MuseHub/" + __import__("hubcore").__version__ + " (home display; RSS and calendar reader)"
 DAY_MS = 86_400_000
 
 WMO = {

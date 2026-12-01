@@ -3,6 +3,14 @@
 What changed in each version, newest first. Versions before 0.2 are not recorded here.
 No dates are given. The version number is the one in `app/build.gradle.kts`.
 
+## 0.15.1
+
+- Live updates could not reach GitHub on older tablets: the updater trusted only
+  the tablet's own certificate store, which lacks the roots GitHub's certificates
+  use now. It now uses the same current set of roots as the rest of the hub. This
+  is in the loader, so it needs an install.
+- When the updater cannot reach the repository, the log says why.
+
 ## 0.15.0
 
 - The hub no longer assumes one household. There are two assistant slots. Their

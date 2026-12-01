@@ -1097,8 +1097,9 @@ def test_trust_builds_a_bundle_from_the_android_directories_and_falls_back_elsew
     assert isinstance(trust.ssl_context(tmp_path, ca_dirs=(str(tmp_path / "nope"),)), ssl.SSLContext)
     empty = tmp_path / "empty"
     empty.mkdir()
+    # An empty system store still gets the runtime's own bundle, when there is one.
     assert isinstance(trust.ssl_context(tmp_path, ca_dirs=(str(empty),)), ssl.SSLContext)
-    assert not (tmp_path / "trust.pem").exists() and default is not None
+    assert (tmp_path / "trust.pem").exists() == bool(trust._bundles(tmp_path / "trust.pem")) and default is not None
     pem = ssl.get_default_verify_paths().cafile
     if pem and Path(pem).is_file():
         cas = tmp_path / "cas"
@@ -1446,3 +1447,42 @@ def test_a_compare_that_cannot_be_asked_is_tried_again_and_a_live_bundle_needs_n
     update.check(rt)                                       # asked again, and this time followed
     settle_restart(rt)
     assert len(net.compares()) == 2 and len(net.zipballs()) == 1 and read_state(files)["trying"] == A
+
+
+def test_trust_includes_the_runtime_bundle_ahead_of_the_system_store(tmp_path, monkeypatch):
+    """An older tablet's system store lacks roots GitHub uses now; the runtime's own bundle has them."""
+    import ssl
+    from hubboot import trust
+    pem = ssl.get_default_verify_paths().cafile or ssl.get_default_verify_paths().openssl_cafile
+    if not pem or not Path(pem).is_file():
+        pytest.skip("no default CA bundle on this machine")
+    blocks = trust._PEM_BLOCK.findall(Path(pem).read_text(encoding="ascii", errors="ignore"))
+    assert len(blocks) > 2
+    runtime = tmp_path / "runtime.pem"
+    runtime.write_text(blocks[0] + "\n", encoding="ascii")
+    system = tmp_path / "system"
+    system.mkdir()
+    (system / "a.0").write_text(blocks[1] + "\n", encoding="ascii")
+    monkeypatch.setenv("SSL_CERT_FILE", str(runtime))
+    out = tmp_path / "live"
+    trust.ssl_context(out, ca_dirs=(str(system),))
+    written = trust._PEM_BLOCK.findall((out / "trust.pem").read_text(encoding="ascii"))
+    ders = {ssl.PEM_cert_to_DER_cert(b) for b in written}
+    assert ssl.PEM_cert_to_DER_cert(blocks[0]) in ders and ssl.PEM_cert_to_DER_cert(blocks[1]) in ders
+    # The bundle it writes is never read back as a source of itself.
+    monkeypatch.setenv("SSL_CERT_FILE", str(out / "trust.pem"))
+    assert str(out / "trust.pem") not in trust._bundles(out / "trust.pem")
+
+
+def test_a_network_failure_names_its_reason_in_the_log_and_never_the_token(tmp_path, native, box, caplog):
+    import logging
+    files = tmp_path / "files"
+    configure(files)
+    net = Net()
+    net.error = OSError("SSLCertVerificationError: certificate verify failed")
+    rt, _ = up(tmp_path, native, net=net)
+    with caplog.at_level(logging.WARNING, logger="hubboot"):
+        update.check(rt)
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "SSLCertVerificationError" in text and TOKEN not in text
+    assert hubboot.status()["problem"] == "offline"

@@ -38,7 +38,9 @@ def _check(rt) -> None:
     try:
         status, headers, body = rt.net(fetch.commits_url(repo, branch), token, etag)
     except Exception as exc:
-        log.info("could not reach the repository (%s)", type(exc).__name__)
+        # The reason (for example SSLCertVerificationError or gaierror) and never the address or the token.
+        why = str(exc).replace(token, "<token>") if token else str(exc)
+        log.warning("could not reach the repository (%s: %s)", type(exc).__name__, why[:80])
         rt.set_problem("offline")
         return
     if status in (401, 403, 404):

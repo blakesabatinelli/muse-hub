@@ -71,7 +71,7 @@ def http_get(url: str, token: str, etag: str = "", dest=None, context=None, limi
         exc.close()
         return status, got, b""
     except urllib.error.URLError as exc:
-        raise OSError(type(exc.reason).__name__ if exc.reason is not None else "URLError") from None
+        raise OSError((type(exc.reason).__name__ + ": " + str(exc.reason)[:60]) if exc.reason is not None else "URLError") from None
     with response:
         got = {k.lower(): v for k, v in response.headers.items()}
         if dest is None:

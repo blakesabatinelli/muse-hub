@@ -743,14 +743,14 @@ def test_a_look_posts_one_photo_to_the_agents_chat_and_shows_itself_on_screen(tm
         assert line["text"] == "Checking the oven" and line["expires"] - line["ts"] == 24 * 3600 * 1000
 
         # The pill stays for 4 seconds after the shot returned, then goes.
-        hub._control_tick()
+        hub.tick()
         assert hub.camera is not None
         clock.now += 3.9
-        hub._control_tick()
+        hub.tick()
         await settle()
         assert native.state()["camera"] is not None
         clock.now += 0.2
-        hub._control_tick()
+        hub.tick()
         await settle()
         assert native.state()["camera"] is None
 
@@ -812,7 +812,7 @@ def test_a_shot_that_fails_is_explained_to_the_agent_and_the_pill_still_goes(
         assert sessions["a1"].images == [] and native.state()["camera"]["why"] == "Looking"
         assert [i for i in native.state()["feed"] if i["kind"] == "camera"] == []     # nothing was seen
         clock.now += 4
-        hub._control_tick()
+        hub.tick()
         await settle()
         assert native.state()["camera"] is None
     run(scenario())
@@ -839,7 +839,7 @@ def test_a_camera_that_raises_or_a_photo_muse_will_not_take_is_a_refusal_not_a_c
         await settle()
         assert native.state()["camera"] is not None                  # the family still saw it happen
         clock.now += 4
-        hub._control_tick()
+        hub.tick()
         await settle()
         assert native.state()["camera"] is None
 
@@ -924,7 +924,7 @@ def test_a_command_that_waits_too_long_gives_up_but_the_photo_still_goes_and_the
         assert len(sessions["a1"].images) == 1
         await settle()
         clock.now += 4
-        hub._control_tick()
+        hub.tick()
         await settle()
         assert native.state()["camera"] is None
     run(scenario())

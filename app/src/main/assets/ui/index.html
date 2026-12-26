@@ -241,6 +241,13 @@
     <button id="endBtn" class="end-btn" type="button">End</button>
   </section>
 
+  <!-- While a timer rings: along the foot of the screen, over every page, a conversation, the sheets and the night view, until it is stopped -->
+  <section id="ring" class="ringing" role="alert" hidden>
+    <span class="rg-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10z"/><path d="M10 20a2.2 2.2 0 0 0 4 0M12 2.5V4"/></svg></span>
+    <span class="rg-txt"><span id="ringT" class="rg-t"></span><span id="ringS" class="rg-s"></span></span>
+    <button id="ringStop" class="rg-stop" type="button">Stop</button>
+  </section>
+
   <div id="settings" class="sheet-backdrop" hidden>
     <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
       <header class="sheet-head">

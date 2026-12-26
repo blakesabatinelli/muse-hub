@@ -12,15 +12,17 @@ separate Muse gadget pairing, so the two assistant slots can belong to two diffe
 ## What it does
 
 - **Voice conversations** with one or two Muse assistants. Each has its own name, wake phrase and
-  color. Wake phrase spotting runs on the tablet. Tapping an assistant on the screen starts a
-  conversation without the phrase.
+  color. Say the name and the question in one breath; no word after the name is lost. Wake phrase
+  spotting runs on the tablet. Tapping an assistant on the screen starts a conversation without
+  the phrase.
 - **Home screen** with a clock, the weather, today's events, cards, timers and a headline.
 - **Calendar** with a week view and an agenda view. Events come from the assistants (they read
   their owners' calendars through the Muse app) and from private iCal links.
 - **News** from RSS and Atom feeds in four categories. Tap a headline to read the article in a
   full-screen reader.
 - **Weather** for a place you set, from Open-Meteo, in Fahrenheit or Celsius.
-- **Timers** that the assistants start for you. They chime and speak when done.
+- **Timers** that the assistants start for you. They ring until somebody stops them, and they
+  survive a restart or a power cut.
 - **Cards and views from the assistants.** A card can carry tap-to-answer buttons or a checklist.
   A view is a full page the hub draws from blocks: steps with timers, a checklist, a table, key
   figures, a progress bar, a countdown, buttons. Assistants can also keep up to two small tiles on
@@ -38,7 +40,7 @@ separate Muse gadget pairing, so the two assistant slots can belong to two diffe
   that are pushed to it.
 - **Controls.** Per assistant, you choose what it may do on the hub: change the screen, show
   views, change settings, leave cards for the other assistant, redesign, play music, control the
-  house, use the camera, and start a conversation.
+  house, speak up with announcements, use the camera, and start a conversation.
 
 ## What you need
 
@@ -87,7 +89,7 @@ The full walkthrough, with what to do when a step fails, is in [docs/SETUP.md](d
 ## Privacy in short
 
 - While the hub is idle, microphone audio goes only to the wake phrase recognizer on the tablet.
-  Nothing is sent anywhere.
+  Nothing is sent anywhere, and only the last 8 seconds are held, in working memory.
 - During a conversation, microphone audio streams to that assistant's Muse VM until the
   conversation ends. Muse is the service you already use for that assistant.
 - Weather comes from Open-Meteo, headlines from the feeds you list, calendars from the iCal links
@@ -111,7 +113,8 @@ Limits that you should know about:
 - **Wake phrases are limited by the on-tablet speech model.** Ordinary English words work.
   Invented names may not. The list of look-alike words that keeps ordinary talk from waking the
   hub was tuned around other names, so a new phrase can wake by mistake more or less often. The
-  Wake word sensitivity slider in Settings is the main control.
+  Wake word sensitivity slider in Settings is the main control. A television talking in the same
+  room still hides the name some of the time.
 - **Calendars** understand single events and DAILY, WEEKLY, MONTHLY and YEARLY repeats with
   INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, EXDATE and edited instances. Rules such as BYSETPOS
   and hourly repeats are skipped.
@@ -125,8 +128,8 @@ Limits that you should know about:
 - **Apple Music** works through Apple's web player page, which Apple does not offer as an
   interface. If Apple changes the page, the hub's controls can stop working. Full songs also need
   protected playback (Widevine) in the tablet's web view. Without it you get 30-second previews.
-- **Spoken announcements and timer alerts** need a text-to-speech engine on the tablet. Without
-  one they appear as cards with a chime.
+- **Spoken announcements** and the names of timers need a text-to-speech engine on the tablet.
+  Without one an announcement is a card with a chime, and a timer rings without its name.
 - **Night view** darkens the screen but does not lower the backlight.
 - **Smart home taps are slow.** They go to the assistant, which acts and reports back. Expect
   seconds, not an instant response.

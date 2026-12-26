@@ -11,8 +11,12 @@ account system and no usage tracking of its own.
 
 - **Waiting for a wake phrase.** While the hub is idle, microphone audio goes only to
   a small speech recognizer that runs on the tablet. It listens for the wake
-  phrases and nothing else. It does not keep the audio and it does not send it
-  anywhere. The recognizer's model is part of the app.
+  phrases and nothing else, and it sends nothing anywhere. The recognizer's model is
+  part of the app. So that a question can follow the name without a pause, the last
+  8 seconds of sound stay in the tablet's working memory, where new sound overwrites
+  them all the time. They are never written to storage. When a wake phrase is heard,
+  only what was said from the end of the phrase on is used (the end of the name can be
+  in it). Otherwise they are gone 8 seconds later.
 - **Everything the hub stores** (see below) lives in the app's own private storage
   on the tablet. The app switches off Android's cloud backup for itself, so its
   files are not copied to a backup.
@@ -25,11 +29,13 @@ Muse is the service behind your assistants. The hub is a Muse "gadget": a device
 that is paired to an assistant. Each assistant is a separate pairing to that
 person's Muse account.
 
-- **While paired and idle.** The hub keeps a connection to Muse for each paired
-  assistant, so that it can start a conversation quickly. No audio is sent over it.
+- **While paired and idle.** The hub keeps two connections to Muse for each paired
+  assistant: one for its commands and messages, and one for conversations, so that
+  one can start without a wait. No audio is sent over either.
 - **During a conversation.** Once a conversation starts (wake phrase, tapping an
   assistant, or accepting an assistant's request), the microphone audio is streamed
-  to that assistant's Muse VM until the conversation ends. The assistant's voice
+  to that assistant's Muse VM until the conversation ends. After a wake phrase that
+  begins with what you said right after the phrase. The assistant's voice
   and the words it speaks come back. The audio stops when the conversation ends,
   after a few seconds of silence, or when you tap **End**.
 - **Notes from the hub to the assistant.** The hub also sends short text messages to
@@ -37,8 +43,9 @@ person's Muse account.
   checklist item you ticked, a house device you tapped, a request for the owner's
   calendar, a request to refresh a Home tile or to list the house, and so on. Each
   of these costs the assistant a turn. Conversations at the hub go to this separate
-  hub chat, not to the account's main chat. If Muse refuses the hub chat, the hub
-  falls back to the main chat, and Settings shows "main chat" on that assistant.
+  hub chat, not to the account's main chat. If Muse will not open the hub chat, that one
+  conversation goes to the main chat, and the screen says so. Settings shows "main
+  chat" on an assistant while it has no hub chat at all.
 - **A photo, if the camera is on.** See [The camera](#the-camera).
 - **What the assistant does with it.** What Muse and the assistant do with your
   audio and messages is governed by Muse's own terms and privacy policy, not by this
@@ -103,13 +110,13 @@ All of it is in the app's private storage.
 | **Agent calendar cache** | The assistants | The events an assistant sent, so the screen is not empty after a restart. Deleted when you unpair or pair again. |
 | **Designs** (the one in force and the last ten) | The assistants | |
 | **Home tiles and the house list** | The assistants | Device names and states an assistant reported. |
+| **Timers, cards and open views** | The assistants | So they are still there after a restart or a power cut. Each is erased when it expires, is dismissed or stopped, or when you unpair its assistant. What an assistant said in a conversation is not among them. |
 | **Hub chat identifiers** | The hub | So the same Muse chat is reused. |
 | **Live update files** | You | A read-only GitHub token and the repository name, only if you set them. |
 | **The Apple sign-in** | You | The web player's cookies live in the app's web view storage. |
 
-The cards, timers, views and the conversation caption are not meant to be kept. They
-exist while the hub runs, with a few exceptions: Home tiles and designs survive a
-restart.
+What an assistant says in a conversation is on screen while it speaks, and as a card for
+half an hour. Neither is written to storage. Sound never is.
 
 ### Erasing it
 

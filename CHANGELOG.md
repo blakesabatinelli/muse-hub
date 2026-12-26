@@ -3,6 +3,81 @@
 What changed in each version, newest first. Versions before 0.2 are not recorded here.
 No dates are given. The version number is the one in `app/build.gradle.kts`.
 
+## 0.16.0
+
+Every tablet needs a new install for this one (`./build.sh --install`), because parts of
+the shell and the Muse SDK changed. Nobody has to pair again. Until then a tablet that
+follows the repository refuses this version and keeps running 0.15.1. It says that an
+update was undone and tells its assistants so; there is nothing for them to fix. Timers
+that are running while you install are lost one last time: the version before did not
+write them down.
+
+Talking:
+
+- Say the name and the question in one breath. Every word from the end of the wake phrase
+  on is kept while the conversation opens and then sent, faster than it was spoken, until
+  Muse has caught up. The microphone's recorder stays open the whole time instead of being
+  closed and opened again after the name, which is where words were lost.
+- The connection for a conversation is opened before anyone speaks, checked when it is
+  used, and replaced if it has gone quiet.
+- The name counts anywhere in what the hub hears, no longer only at the start of a
+  sentence. With a television on nobody ever starts a sentence. The two strict sensitivity
+  settings still want it first.
+- The chime plays only for somebody who stops after the name. The bare name is not sent,
+  so the assistant does not answer it over the question.
+- Meta's current Muse Gadget SDK (`NOTICE` has the commit). The hub no longer presents
+  itself to Muse as a wearable.
+- A problem with the hub's own Muse chat lasts one conversation. Before, one refusal
+  sent every later conversation to the main chat for good.
+- The tablet's own noise suppressor is no longer used during conversations.
+- When Muse sets something aside, the hub says so only if nothing was answered in that
+  conversation, and in plainer words.
+
+Timers and cards:
+
+- A timer rings until somebody stops it: a chime every few seconds, its name out loud now
+  and then, and a bar with a Stop button over every page, a conversation and the night
+  view. After 15 minutes it gives up and leaves a card.
+- "Stop the timer" stops what is ringing and leaves the others running.
+- Timers, cards and open views survive a restart, a live update and a power cut.
+
+Announcements:
+
+- Not spoken in the quiet hours (the night hours in Settings) or during a conversation:
+  then they are only a card. At most three in ten minutes for each assistant.
+- A new permission for each assistant, "Speak up with announcements".
+- The assistant is told whether its announcement was spoken, and why not.
+
+Live updates:
+
+- New code is kept only if it works: the screen has drawn itself, the hub's
+  once-a-second loop is turning, and none of its steps keeps failing. Loading a page used
+  to be enough.
+- A restart for an update waits for a timer that is ringing or about to end, and for up to
+  30 minutes.
+- A hub whose loop has stopped is started again after two minutes.
+- When an update fails while starting, the code inside the app takes over with the same
+  set of certificates. On older tablets it was left with the tablet's own old store.
+- `NEEDS_KERNEL` and `KERNEL` are 2.
+
+Pairing:
+
+- The hub describes itself to the phone at once. The Muse app gives up on a device that
+  takes about three seconds, and the hub's check of its own internet connection could take
+  longer than that.
+- A pairing remembers which Muse the phone's app was on, for accounts with more than one.
+
+Other repairs:
+
+- An error in one part of the once-a-second loop no longer stops the timers and
+  everything else with it.
+- An assistant's connection that stops with an error is started again by itself, whatever
+  the error was.
+- Save in Settings changes only what was changed on the sheet, so it no longer undoes what
+  an assistant changed meanwhile.
+- Assistants can open the House page (`hub.screen.show` with `house`).
+- When an assistant is removed in the Muse app or unpaired, its cards go too.
+
 ## 0.15.1
 
 - Live updates could not reach GitHub on older tablets: the updater trusted only

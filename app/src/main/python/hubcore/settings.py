@@ -32,8 +32,8 @@ SHIPPED_NEWS_FEEDS = (
 # What each agent may do on the hub beyond cards, timers and announcements.
 # speak_first: "off" never; "ask" shows a prompt somebody has to accept; "open"
 # opens the microphone itself after a short on-screen warning.
-PERMISSIONS = {"screen": True, "views": True, "settings": True, "handoff": True, "design": True, "music": True,
-               "house": True, "camera": False, "speak_first": "ask"}
+PERMISSIONS = {"screen": True, "views": True, "announce": True, "settings": True, "handoff": True, "design": True,
+               "music": True, "house": True, "camera": False, "speak_first": "ask"}
 SPEAK_FIRST = ("off", "ask", "open")
 
 DEFAULTS = {
@@ -217,6 +217,32 @@ def clean(raw, timezone: str | None = None) -> dict:
     if isinstance(zone, str) and re.fullmatch(r"[A-Za-z0-9_+\-/]{1,64}", zone):
         out["timezone"] = zone
     return out
+
+
+def changed_only(base, edited, current):
+    """``current`` with the changes somebody made between ``base`` and ``edited``.
+
+    The settings sheet shows a copy. An assistant may change a setting while it is open, and saving
+    the sheet must not put the old value back. Anything the sheet did not touch stays as it is now.
+    Agents are matched by id; every other list (calendars, news feeds, wake phrases) counts as one value.
+    """
+    if isinstance(base, dict) and isinstance(edited, dict) and isinstance(current, dict):
+        merged = dict(current)
+        for key, value in edited.items():
+            merged[key] = changed_only(base[key], value, current[key]) if key in base and key in current else value
+        return merged
+    by_id = [_by_id(rows) for rows in (base, edited, current)]
+    if all(by_id):
+        first, new, now = by_id
+        return [changed_only(first.get(key), new[key], row) if key in new else row for key, row in now.items()]
+    return current if edited == base else edited
+
+
+def _by_id(rows) -> dict | None:
+    """Rows such as the agents, by id; None for anything else."""
+    if isinstance(rows, list) and rows and all(isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows):
+        return {row["id"]: row for row in rows}
+    return None
 
 
 def load(directory, timezone: str | None = None) -> dict:

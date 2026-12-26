@@ -797,6 +797,36 @@ html[data-theme="night"] .call::after { content: ""; position: absolute; inset: 
 @keyframes pulse-s { 0%, 100% { transform: scale(.92); opacity: .4; } 50% { transform: scale(1.08); opacity: .7; } }
 @keyframes shimmer { 0%, 100% { opacity: .6; } 50% { opacity: .95; } }
 
+/* ============================================================ a timer that rings (docs/PROTOCOL.md, "Timers") */
+
+/* One bar along the foot of the screen, over everything but the toasts and the camera pill, until somebody stops it. The pages stay
+ * where they are under it; a conversation, a question and the sheets make room, so nothing you may need to tap hides behind it. */
+:root { --ring-h: max(96px, calc(var(--u) * 11)); }
+.ringing {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; height: var(--ring-h);
+  display: flex; align-items: center; gap: var(--s5); padding: 0 var(--s5);
+  background: var(--accent); color: var(--on-accent);
+}
+.rg-ico { flex: none; display: inline-flex; animation: nudge 1.2s ease-in-out infinite; transform-origin: 50% 10%; }
+.rg-ico svg { width: 44px; height: 44px; }
+.rg-txt { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--s1); }
+.rg-t, .rg-s { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rg-t { font-size: var(--t4); font-weight: 600; line-height: 1.15; letter-spacing: -.015em; }
+.rg-s { font-size: var(--t1); font-weight: 500; line-height: 1.3; }
+.rg-stop {
+  flex: none; min-height: 72px; min-width: calc(var(--u) * 22); padding: 0 var(--s6); border-radius: var(--r1);
+  background: var(--on-accent); color: var(--accent); font-size: var(--t3); font-weight: 600; text-align: center;
+}
+.rg-stop:active { opacity: .85; }
+.rg-stop[disabled] { opacity: .5; cursor: default; }
+/* in the dark of the night view the bar is dim like the clock, and Stop is what stands out */
+html[data-theme="night"] .ringing { background: var(--surface-raised); border-top: 2px solid var(--ink); color: var(--ink); }
+html[data-theme="night"] .rg-stop { background: var(--ink); color: var(--surface-raised); }
+html[data-ring] .call:not(.compact), html[data-ring] .prompt, html[data-ring] .sheet-backdrop, html[data-ring] .sure-backdrop { bottom: var(--ring-h); }
+html[data-ring] .call.compact { bottom: var(--ring-h); }
+html[data-ring] .toasts, html[data-ring][data-pbar] .toasts { bottom: calc(var(--s5) + var(--ring-h)); }
+@keyframes nudge { 0%, 50%, 100% { transform: rotate(0); } 12%, 37% { transform: rotate(-13deg); } 25% { transform: rotate(13deg); } }
+
 /* ============================================================ settings sheet */
 
 .sheet-backdrop { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: var(--s5); }

@@ -45,17 +45,28 @@ def check_pairing(directory: Path) -> CheckResult:
     except PermissionError:
         return {"name": "Pairing", "status": "FAIL", "detail": "Cannot read saved pairing.",
                 "hint": "Run sudo musegadget doctor to read the root-owned state directory."}
-    except ValueError:
+    except ValueError:   # not UTF-8 or not JSON: plain pair takes it, and checks again under the owner lock
         return {"name": "Pairing", "status": "FAIL", "detail": "Saved pairing is not valid JSON.",
-                "hint": "Run sudo musegadget pair --force to pair again."}
+                "hint": "Run sudo musegadget pair to pair again."}
     except OSError as exc:
         return {"name": "Pairing", "status": "FAIL",
                 "detail": f"Cannot read saved pairing (OS error {exc.errno}).",
                 "hint": f"Check the state directory: {directory}."}
     problem = config.pairing_problem(saved)
-    if problem is not None:
+    if problem is not None:   # a record the service won't use needs --force; anything else, plain pair
+        force = " --force" if isinstance(saved, dict) else ""
         return {"name": "Pairing", "status": "FAIL", "detail": problem,
-                "hint": "Run sudo musegadget pair --force to pair again."}
+                "hint": f"Run sudo musegadget pair{force} to pair again."}
+    state = config.pairing_state(directory)[0]
+    if state == config.GONE:   # removed meanwhile
+        return {"name": "Pairing", "status": "FAIL", "detail": "No saved pairing.",
+                "hint": "Run sudo musegadget pair, then add the device in the Muse app."}
+    if state == config.REJECTED:
+        return {"name": "Pairing", "status": "FAIL", "detail": "The Muse removed this device.",
+                "hint": "Run sudo musegadget pair to set it up again."}
+    if state != config.VALID:
+        return {"name": "Pairing", "status": "FAIL", "detail": "Cannot read whether the Muse removed this device.",
+                "hint": f"Check the state directory: {directory}."}
     return {"name": "Pairing", "status": "OK", "detail": "Device tokens are saved.",
             "hint": "This checks local structure, not whether Muse accepts the tokens."}
 
@@ -87,8 +98,20 @@ def check_sdk_token(directory: Path) -> CheckResult:
             "hint": "This does not check expiry or revocation online."}
 
 
+# OpenRC keeps this file while it runs the system; the installer checks it too.
+OPENRC_SOFTLEVEL = Path("/run/openrc/softlevel")
+
+# dinit's control socket, present while the system instance runs; the
+# installer checks for it too.
+DINIT_SOCKET = Path("/run/dinitctl")
+
+
 def check_service() -> CheckResult:
-    """Inspect the installed systemd unit without starting or restarting it."""
+    """Inspect the installed service without starting or restarting it."""
+    if OPENRC_SOFTLEVEL.exists():
+        return check_openrc_service()
+    if DINIT_SOCKET.exists():
+        return check_dinit_service()
     executable: str | None = shutil.which("systemctl")
     if executable is None:
         return {"name": "Service", "status": "FAIL", "detail": "systemctl is unavailable.",
@@ -111,6 +134,66 @@ def check_service() -> CheckResult:
     return {"name": "Service", "status": "FAIL",
             "detail": f"musegadget.service is not active (systemctl exit {result.returncode}).",
             "hint": "Inspect sudo systemctl status musegadget and sudo journalctl -u musegadget -n 50."}
+
+
+def check_openrc_service() -> CheckResult:
+    """Inspect the installed OpenRC service without starting or restarting it."""
+    executable: str | None = shutil.which("rc-service")
+    if executable is None:
+        return {"name": "Service", "status": "FAIL", "detail": "rc-service is unavailable.",
+                "hint": "Check the OpenRC installation."}
+    try:
+        result: subprocess.CompletedProcess[str] = subprocess.run(
+            [executable, "musegadget", "status"],
+            capture_output=True, text=True, errors="replace", timeout=5, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"name": "Service", "status": "FAIL", "detail": "rc-service timed out after 5 seconds.",
+                "hint": "Inspect sudo rc-service musegadget status."}
+    except OSError as exc:
+        return {"name": "Service", "status": "FAIL",
+                "detail": f"Could not run rc-service (OS error {exc.errno}).",
+                "hint": "Inspect sudo rc-service musegadget status."}
+    if result.returncode == 0:
+        return {"name": "Service", "status": "OK", "detail": "The musegadget service is started.",
+                "hint": "An active process does not confirm a connected Muse session."}
+    return {"name": "Service", "status": "FAIL",
+            "detail": f"The musegadget service is not started (rc-service exit {result.returncode}).",
+            "hint": "Inspect sudo rc-service musegadget status and sudo tail -n 50 /var/log/musegadget.log."}
+
+
+def check_dinit_service() -> CheckResult:
+    """Inspect the installed dinit service without starting or restarting it."""
+    executable: str | None = shutil.which("dinitctl")
+    if executable is None:
+        return {"name": "Service", "status": "FAIL", "detail": "dinitctl is unavailable.",
+                "hint": "Check the dinit installation."}
+    if not os.access(DINIT_SOCKET, os.W_OK):
+        # The system instance's socket is root's; an unprivileged doctor
+        # cannot ask it anything, which says nothing about the service.
+        return {"name": "Service", "status": "WARN",
+                "detail": "Cannot query the system dinit as this account.",
+                "hint": "Run musegadget doctor as root to check the service."}
+    # dinitctl status exits 0 for any loaded service, stopped or failed
+    # included; is-started exits 0 only while it is started.
+    try:
+        result: subprocess.CompletedProcess[str] = subprocess.run(
+            [executable, "is-started", "musegadget"],
+            capture_output=True, text=True, errors="replace", timeout=5, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"name": "Service", "status": "FAIL", "detail": "dinitctl timed out after 5 seconds.",
+                "hint": "Inspect doas dinitctl status musegadget."}
+    except OSError as exc:
+        return {"name": "Service", "status": "FAIL",
+                "detail": f"Could not run dinitctl (OS error {exc.errno}).",
+                "hint": "Inspect doas dinitctl status musegadget."}
+    if result.returncode == 0:
+        return {"name": "Service", "status": "OK", "detail": "The musegadget service is started.",
+                "hint": "An active process does not confirm a connected Muse session."}
+    return {"name": "Service", "status": "FAIL",
+            "detail": f"The musegadget service is not started (dinitctl exit {result.returncode}).",
+            "hint": "Inspect doas dinitctl status musegadget and doas tail -n 50 /var/log/musegadget.log."}
 
 
 def check_bluetooth() -> CheckResult:
@@ -143,6 +226,9 @@ def check_bluetooth() -> CheckResult:
 
 def check_network() -> CheckResult:
     """Use the setup TCP probe; this does not test TLS, credentials, or a VM session."""
+    proxy: str | None = network.api_proxy()
+    if proxy is not None:
+        return _check_network_through(proxy)
     if network.is_online(timeout=5.0):
         return {"name": "Muse API TCP", "status": "OK",
                 "detail": f"{API_BASE} accepts a TCP connection on port 443.",
@@ -152,20 +238,41 @@ def check_network() -> CheckResult:
             "hint": "Check DNS, internet access, and outbound HTTPS firewall rules."}
 
 
+def _check_network_through(proxy: str) -> CheckResult:
+    """The setup probe through the configured proxy, which is shown without credentials."""
+    shown: str = network.proxy_display(proxy)
+    if not network.proxy_supported(proxy):
+        return {"name": "Muse API TCP", "status": "FAIL",
+                "detail": f"The proxy {shown} is not an http:// proxy or has an invalid URL.",
+                "hint": "musegadget supports HTTP CONNECT proxies only; set https_proxy to an http:// URL."}
+    if network.is_online(timeout=5.0):
+        return {"name": "Muse API TCP", "status": "OK",
+                "detail": f"{API_BASE} is reachable on port 443 through the proxy {shown}.",
+                "hint": "TLS, token validity, and the Muse VM connection are not tested."}
+    return {"name": "Muse API TCP", "status": "FAIL",
+            "detail": f"Could not reach {API_BASE} on port 443 through the proxy {shown}.",
+            "hint": "Check the proxy address, its port and credentials, and that it allows CONNECT to port 443."}
+
+
 def _sentence(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
 def check_trust_store() -> CheckResult:
-    """Check the system trust store, which musegadget won't use while it holds a distrusted root."""
+    """Check the system trust store, which musegadget won't use while it holds a compromised root."""
     problem: str | None = tls.trust_store_problem()
-    if problem is None:
-        return {"name": "Root CAs", "status": "OK",
-                "detail": "The system trust store has none of the distrusted root CAs.",
-                "hint": "Keep the ca-certificates package up to date."}
-    return {"name": "Root CAs", "status": "FAIL",
-            "detail": f"{_sentence(problem)}, so musegadget won't connect.",
-            "hint": f"{_sentence(tls.FIX)}."}
+    if problem is not None:
+        return {"name": "Root CAs", "status": "FAIL",
+                "detail": f"{_sentence(problem)}, so musegadget won't connect.",
+                "hint": f"{_sentence(tls.FIX)}."}
+    warning: str | None = tls.trust_store_warning()
+    if warning is not None:
+        return {"name": "Root CAs", "status": "WARN",
+                "detail": f"{_sentence(warning)}. musegadget still connects.",
+                "hint": f"{_sentence(tls.RETIRED_FIX)}."}
+    return {"name": "Root CAs", "status": "OK",
+            "detail": "The system trust store has none of the distrusted root CAs.",
+            "hint": "Keep the ca-certificates package up to date."}
 
 
 def run_checks() -> tuple[CheckResult, ...]:

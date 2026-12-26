@@ -52,6 +52,81 @@ class Decimator2(tapCount: Int = 47, cutoff: Double = 0.23) {
     }
 }
 
+/**
+ * 24 kHz to 16 kHz, so one recorder serves both Muse (24) and the wake word engine (16). Two
+ * samples out for every three in, through the same filter Meta's own gadget code uses: 63 taps,
+ * low-pass at 7.2 kHz. Keeps state between calls, whatever their size.
+ */
+class Resampler24To16 {
+    private val filters = Array(2) { half ->
+        val taps = DoubleArray(TAPS) { k ->
+            val offset = k + half * 0.5 - (TAPS - 1) / 2
+            val sinc = if (offset == 0.0) 0.6 else sin(PI * 0.6 * offset) / (PI * offset)
+            sinc * (0.5 - 0.5 * cos(2 * PI * k / (TAPS - 1)))
+        }
+        val sum = taps.sum()
+        FloatArray(TAPS) { (taps[it] / sum).toFloat() }
+    }
+    private val history = ShortArray(TAPS - 1)
+    private var taken = 0L          // samples in before this call
+    private var made = 0L           // samples out before this call
+
+    fun reset() {
+        history.fill(0)
+        taken = 0
+        made = 0
+    }
+
+    fun process(input: ShortArray, count: Int = input.size): ShortArray {
+        val h = history.size
+        val work = ShortArray(h + count)
+        System.arraycopy(history, 0, work, 0, h)
+        System.arraycopy(input, 0, work, h, count)
+        val out = ShortArray(count * 2 / 3 + 1)
+        var produced = 0
+        while (true) {
+            val at = (made * 3 / 2 - taken).toInt()         // the newest sample this one is made from
+            if (at >= count) break
+            val taps = filters[(made % 2).toInt()]
+            var sum = 0f
+            for (t in taps.indices) sum += taps[t] * work[h + at - t]
+            out[produced++] = Math.round(sum).coerceIn(-32768, 32767).toShort()
+            made++
+        }
+        taken += count
+        System.arraycopy(work, count, history, 0, h)
+        return out.copyOf(produced)
+    }
+
+    private companion object {
+        const val TAPS = 63
+    }
+}
+
+/**
+ * The last few seconds of sound, in memory only, so a question can be sent from its first word
+ * although the hub learns that it was meant only afterwards. Every sample has a number, counted
+ * from when the microphone opened; [end] is the number the next one will get.
+ */
+class Tail(private val capacity: Int) {
+    private val ring = ShortArray(capacity)
+    var end = 0L
+        private set
+
+    /** The oldest sample still here. */
+    val start: Long get() = maxOf(0L, end - capacity)
+
+    fun add(samples: ShortArray) {
+        for (sample in samples) ring[(end++ % capacity).toInt()] = sample
+    }
+
+    /** [count] samples from number [from] on. All of them must still be here. */
+    fun read(from: Long, count: Int): ShortArray {
+        require(from >= start && from + count <= end) { "samples $from to ${from + count} are not in $start to $end" }
+        return ShortArray(count) { ring[((from + it) % capacity).toInt()] }
+    }
+}
+
 /** Little-endian PCM16 bytes for [samples]. */
 fun pcm16le(samples: ShortArray, count: Int = samples.size): ByteArray {
     val bytes = ByteArray(count * 2)
@@ -120,21 +195,47 @@ class AmbientMeter(private val window: Int = 80, private val skipRecent: Int = 1
  *
  * [stableResults]: recogniser updates in a row that must hold the phrase.
  * [endedResults]: sightings needed when the utterance ends first.
- * [maxLeadWords]: stray words allowed before the phrase.
+ * [maxLeadWords]: words allowed before the phrase. [ANYWHERE] from the middle setting up: with
+ * a television on, what the hub hears never pauses, so nobody ever "opens a sentence".
  * [minLevel]: the loudest 100 ms of the utterance must reach this RMS, so a
  * television in the next room cannot wake a strict hub. 0 = no loudness test.
- *
- * Level 3 is exactly what the hub did before the slider existed.
  */
 data class WakeTuning(val stableResults: Int, val endedResults: Int, val maxLeadWords: Int, val minLevel: Int)
+
+const val ANYWHERE = 1000
 
 fun wakeTuning(level: Int): WakeTuning = when (level.coerceIn(1, 5)) {
     1 -> WakeTuning(stableResults = 5, endedResults = 4, maxLeadWords = 0, minLevel = 900)
     2 -> WakeTuning(stableResults = 4, endedResults = 3, maxLeadWords = 1, minLevel = 450)
-    3 -> WakeTuning(stableResults = 3, endedResults = 2, maxLeadWords = 1, minLevel = 0)
-    4 -> WakeTuning(stableResults = 2, endedResults = 2, maxLeadWords = 1, minLevel = 0)
-    else -> WakeTuning(stableResults = 2, endedResults = 1, maxLeadWords = 2, minLevel = 0)
+    3 -> WakeTuning(stableResults = 3, endedResults = 2, maxLeadWords = ANYWHERE, minLevel = 0)
+    4 -> WakeTuning(stableResults = 2, endedResults = 2, maxLeadWords = ANYWHERE, minLevel = 0)
+    else -> WakeTuning(stableResults = 2, endedResults = 1, maxLeadWords = ANYWHERE, minLevel = 0)
 }
+
+/**
+ * When [phrase] ended, in seconds, from the word times in a finished Vosk result:
+ * {"result": [{"conf": 1.0, "end": 1.02, "start": 0.63, "word": "hey"}, ...], "text": "..."}.
+ * Its last mention when there are several, -1.0 when it is not in there.
+ */
+fun phraseEnd(json: String, phrase: String): Double {
+    val words = wordEnds(json)
+    val wanted = WakeMatcher.normalise(phrase)
+    if (wanted.isEmpty()) return -1.0
+    for (last in words.indices.reversed()) {
+        val first = last - wanted.size + 1
+        if (first < 0) break
+        if (wanted.indices.all { words[first + it].first == wanted[it] }) return words[last].second
+    }
+    return -1.0
+}
+
+/** When the last word of a finished Vosk result that was over by [by] seconds ended, -1.0 when none was. */
+fun lastWordEnd(json: String, by: Double): Double = wordEnds(json).map { it.second }.lastOrNull { it <= by } ?: -1.0
+
+private fun wordEnds(json: String): List<Pair<String, Double>> =
+    WORD_TIME.findAll(json).map { it.groupValues[2] to it.groupValues[1].toDouble() }.toList()
+
+private val WORD_TIME = Regex("\"end\"\\s*:\\s*([0-9.]+)[^{}]*?\"word\"\\s*:\\s*\"([^\"]*)\"")
 
 /**
  * Decides whether what the recogniser is hearing is a wake phrase.
@@ -146,22 +247,20 @@ fun wakeTuning(level: Int): WakeTuning = when (level.coerceIn(1, 5)) {
  *     word, so "they bought" comes out as "hey bob". The grammar therefore
  *     also carries a few hundred common words and sound-alikes for speech to
  *     land on instead.
- *  2. Position. The phrase must open the utterance, with at most
- *     [maxLeadWords] other words before it. "Hey Bob, what's for dinner"
- *     wakes; "I told him hey bob is a silly name" does not.
- *  3. Stability. The phrase must still be there [stableResults] recogniser
+ *  2. Stability. The phrase must still be there [stableResults] recogniser
  *     updates in a row (about 100 ms each). Guesses the recogniser revises a
  *     moment later never wake the hub.
+ *  3. Position, on the two strict settings only: at most [maxLeadWords] other
+ *     words may come before the phrase in the same utterance.
  *
  * Stateful: feed every result to [observe] and call [reset] whenever the
  * recogniser is reset. [wantsReset] turns true when a long utterance holds no
- * wake phrase, so the caller can start a fresh one and a later "hey bob" in
- * continuous background speech still counts as opening an utterance.
+ * wake phrase, so the caller can start a fresh one.
  */
 class WakeMatcher(
     phrases: List<String>,
     private val stableResults: Int = 3,
-    private val maxLeadWords: Int = 1,
+    private val maxLeadWords: Int = ANYWHERE,
     private val maxIdleWords: Int = 6,
     private val endedResults: Int = 2,
 ) {
@@ -177,6 +276,10 @@ class WakeMatcher(
     private var seen = 0
 
     var wantsReset = false
+        private set
+
+    /** Updates in a row that had held the phrase when [observe] last returned one. */
+    var held = 0
         private set
 
     val grammar: String
@@ -215,6 +318,7 @@ class WakeMatcher(
             seen = 1
         }
         if (seen >= stableResults || (ended && seen >= endedResults)) {
+            held = seen
             reset()
             return found.joinToString(" ")
         }
@@ -222,12 +326,12 @@ class WakeMatcher(
         return null
     }
 
+    /** The last wake phrase in [words], the longest when two end on the same word. */
     private fun find(words: List<String>): List<String>? {
-        for (lead in 0..maxLeadWords) {
+        for (end in words.size downTo 1) {
             for (phrase in phrases) {
-                if (words.size >= lead + phrase.size && words.subList(lead, lead + phrase.size) == phrase) {
-                    return phrase
-                }
+                val lead = end - phrase.size
+                if (lead in 0..maxLeadWords && words.subList(lead, end) == phrase) return phrase
             }
         }
         return null

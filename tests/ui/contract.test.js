@@ -26,6 +26,7 @@ const path = require('path');
     const text = await page.evaluate(() => document.body.innerText);
     check(errors.length === 0, `${name}: no script errors ${errors.join(' | ')}`);
     check(await page.evaluate(() => window.__sent.some(m => m.cmd === 'get_state')), `${name}: UI asked the core for state`);
+    check(await page.evaluate(() => window.__sent.filter(m => m.cmd === 'drawn').length === 1), `${name}: the page said it has drawn itself`);
     check(await page.evaluate(() => typeof window.__mock === 'undefined'), `${name}: mock data not loaded`);
     const names = state.agents.map(a => a.name);
     check(names.length === 2 && names.every(n => text.includes(n)), `${name}: both agents shown by name (${names.join(', ')})`);
@@ -34,6 +35,11 @@ const path = require('path');
     if (name === 'fresh') check(/set up/i.test(text), 'fresh: unpaired agents invite setup');
     if (name === 'pairing') check(text.includes(state.pairing.ble_name), 'pairing: Bluetooth name shown');
     if (name === 'call') check(/listening/i.test(text) && /end/i.test(text), 'call: overlay shows phase and End');
+    if (name === 'ringing') {
+      check(text.includes('Rice timer is done') && !text.includes('Pasta timer is done'), 'ringing: the timer that ended is on the bar, the running one is not');
+      await page.click('#ringStop');
+      check(await page.evaluate(() => window.__sent.some(m => m.cmd === 'stop_timers')), 'ringing: Stop sends stop_timers');
+    }
     if (name === 'busy') {
       const pepper = state.agents.find(a => a.name === 'Pepper');
       check(pepper.calendar.status === 'ok' && pepper.calendar.count === 2, 'busy: core reports Pepper supplied 2 events');

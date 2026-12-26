@@ -9,18 +9,20 @@ the names you gave them. Examples below use the name Juniper.
 
 ## Talking to an assistant
 
-**Say its wake phrase.** For example, "Hey Juniper". The phrase is shown at the
-bottom left of the Home page ("Say "Hey Juniper" or "Hey Sage""). The hub chimes
-and a full-screen conversation opens in that assistant's color.
+**Say its wake phrase and go on talking.** For example, "Hey Juniper, what's on the
+calendar tonight?", in one breath. The phrase is shown at the bottom left of the
+Home page ("Say "Hey Juniper" or "Hey Sage""). A full-screen conversation opens in
+that assistant's color. Nothing you say after the name is lost while it opens. If
+you stop after the name, the hub chimes: go ahead.
 
 **Or tap its avatar.** The assistants sit at the top of the left rail, each with
 a letter, a ring in its color and a status dot. Tap an online one to start a
 conversation without saying anything.
 
 During a conversation the screen shows the assistant's name, what it is doing
-(Connecting, Listening, Thinking or Speaking), and the words it is saying.
+(Listening, Thinking or Speaking), and the words it is saying.
 
-- Talk when it says "Go ahead, I am listening".
+- There is no need to wait for anything. It listens from the first moment.
 - The hub does not hear you while the assistant is speaking. To interrupt, tap the
   screen. It says "Tap anywhere here to interrupt".
 - Tap **End** to finish. A conversation also ends by itself after some seconds of
@@ -122,9 +124,20 @@ as part of a design sit after Weather.
 
 Ask an assistant: "Set a pasta timer for ten minutes". The timer appears on Home
 (up to two rows, one when space is short) and at the top of the Cards page, with a
-countdown in the assistant's color. Tap its X to cancel it. When it ends the hub
-chimes and says "<label> timer is done." If the tablet has no text-to-speech
-engine, you get the chime and a card only.
+countdown in the assistant's color. Tap its X to cancel it.
+
+When it ends the hub **rings until somebody stops it**: a chime every few seconds, its
+name out loud now and then, and a bar along the bottom of the screen with a big
+**Stop** button. The bar is there on every page, in the night view and during a
+conversation. You can also say "Hey Juniper, stop the timer". That stops what is
+ringing and leaves the other timers alone. After 15 minutes the hub gives up and
+leaves a card that says when the timer ended.
+
+Timers survive a restart, an update and a power cut. One that ended while the tablet
+was off rings as soon as it is back and says how late it is. If that is more than an
+hour, you get a card instead.
+
+Without a text-to-speech engine on the tablet, a timer rings but does not say its name.
 
 ## Views
 
@@ -179,9 +192,10 @@ Between **Night starts** and **Night ends** in Settings (22:00 to 06:00 by
 default), Home becomes a large, dim clock with the date and any timers. The
 rail shows only the assistants and Settings, dimmed. Everything else is hidden.
 It follows the clock, not touches. Conversations still work. The screen is
-darkened, but the backlight is not lowered. During these hours the hub also never
-asks the assistants for their calendars and refuses assistants' requests to start
-a conversation.
+darkened, but the backlight is not lowered. These are the hub's quiet hours:
+announcements are not spoken and arrive as a card only, the hub never asks the
+assistants for their calendars, and it refuses assistants' requests to start a
+conversation. A timer you set still rings.
 
 ## What an assistant may do on the screen
 
@@ -190,7 +204,7 @@ pairing, tokens, wake phrases, permissions, calendar links or the other
 assistant's setup. What they can do:
 
 - show cards, with buttons or a checklist, and remove them;
-- speak an announcement;
+- speak an announcement, at most three in ten minutes and never in the quiet hours;
 - start and cancel timers;
 - send their owner's calendar;
 - open a page on the screen;
@@ -255,7 +269,7 @@ Open Settings with the gear at the bottom of the left rail. The buttons at the t
 |---|---|
 | **Refresh data** | Reloads weather, calendars and news now. Always asks the assistants for their calendars. |
 | **Cancel** | Closes Settings and drops changes you made. |
-| **Save** | Saves everything on the sheet except the items marked "at once" below. |
+| **Save** | Saves what you changed on the sheet. A setting an assistant changed while the sheet was open keeps its new value. |
 
 Controls marked "at once" do their job when tapped. They do not need **Save**.
 
@@ -285,8 +299,8 @@ See [LIVE.md](LIVE.md).
 
 One card per assistant. At the top: the name, a status (**Online**, **Offline**,
 **Connecting**, **Pairing**, **Not paired**, or **Needs attention**), a line of
-detail, and a "main chat" tag if Muse refused the hub's own chat and the main chat
-is used instead.
+detail, and a "main chat" tag while Muse has not made the hub's own chat and the main
+chat is used instead.
 
 | Control | What it does |
 |---|---|
@@ -294,7 +308,7 @@ is used instead.
 | **Wake phrases** | Phrases that wake it, separated by commas. Up to four. Letters, spaces and apostrophes. Empty means "hey" and the name. |
 | **Color** | Its color on cards, timers, events and the conversation. |
 | **Show <name>'s calendar** | Whether its owner's calendar appears. A line under it says how it is going. |
-| **Permissions** (eight switches) | See the next table. |
+| **Permissions** (nine switches) | See the next table. |
 | **Start a conversation** | **Never**, **Ask on screen first**, or **Open the microphone after a short warning**. |
 | **SDK token** and its **Save** | Stores the token from gadgets.muse.ai. "Token saved" appears. At once. |
 | **Pair with Muse app** | Opens a ten-minute pairing window. Shows the Bluetooth name and a countdown. |
@@ -312,6 +326,7 @@ The permission switches. All are on by default except the camera.
 | **Redesign the hub's look and layout** | Designs. |
 | **Play and control music** | Play, control and volume. |
 | **Control the house** | List devices and act on taps. |
+| **Speak up with announcements** | Say something out loud in the room. |
 | **Use the camera** | Take a photo. Off by default. Note: "Lets this assistant take a photo whenever it decides to. The screen always shows when it does." |
 
 ### Look and voice
@@ -325,7 +340,7 @@ The permission switches. All are on by default except the camera.
 
 | Control | What it does |
 |---|---|
-| **Wake word sensitivity** | 1 (Strict) to 5 (Eager), 3 by default. Lower it if the hub wakes when nobody called it. Raise it if you have to repeat yourself. |
+| **Wake word sensitivity** | 1 (Strict) to 5 (Eager), 3 by default. Lower it if the hub wakes when nobody called it. Raise it if you have to repeat yourself. From 3 up the name counts wherever it comes in what the hub hears, which helps when a television is on. At 1 and 2 it has to come first, or nearly, and be spoken clearly. |
 
 ### Location and units
 
@@ -357,5 +372,5 @@ The permission switches. All are on by default except the camera.
 |---|---|
 | **Call idle seconds** | How long a conversation may stay silent before it ends. The hub keeps values from 8 to 120 and uses 20 for anything else. |
 | **Mic threshold** | How loud speech has to be during a conversation. 0 uses the automatic level. |
-| **Night starts**, **Night ends** | The night view's hours. |
+| **Night starts**, **Night ends** | The hours of the night view, which are also the quiet hours. |
 | **Timezone** | A zone name such as `Europe/London`. Used for calendars and the weather. |

@@ -468,4 +468,7 @@ still read when they are the ones that exist, but use `a1` and `a2` for new work
   setting.
 - [PRIVACY.md](PRIVACY.md) says what is stored and what leaves the tablet.
 - To update the hub later, run `./build.sh --install` again. Your settings, tokens
-  and pairings stay on the tablet.
+  and pairings stay on the tablet, and nobody has to pair again. Do it for each
+  tablet, one after the other. With live updates on, most changes arrive by
+  themselves. When a tablet says "There is a newer version of the hub. It needs a new
+  install on this tablet", it is time for this.

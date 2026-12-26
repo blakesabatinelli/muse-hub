@@ -4,6 +4,7 @@
  *   #agent-calendar-none #agent-calendar-waiting (the agents' calendars: no access / being asked)
  *   #dark #light (pin the theme) #page-calendar #page-calendar-agenda #page-cards #page-news #page-weather
  *   #agents (two open views, three Home tiles, a card with buttons and a checklist, a handoff card)
+ *   #ring #ring-call (a timer that rings, on Home and during a conversation)
  *   #agents-view (the same, with Pepper's view open) #prompt-ask #prompt-open (an agent asks to talk)
  *   #design-rainy #design-paper #design-custom-page (a house design: dark and serif with a designed Home and a page,
  *   a light look on the stock Home, and a design that is only a custom page)
@@ -73,7 +74,7 @@
       { id: 'r1', agent: 'bob', kind: 'reply', title: 'Weekend weather', text: 'Saturday looks sunny and warm, a good day for the park.', ts: now - 2 * HOUR, expires: null },
       { id: 'k1', agent: 'pepper', kind: 'timer', title: 'Pasta timer', text: 'Timer set for eight minutes.', ts: now - 6 * MIN, expires: null }
     ],
-    timers: [{ id: 't1', label: 'Pasta', ends: now + 5 * MIN + 12000, agent: 'pepper' }],
+    timers: [{ id: 't1', label: 'Pasta', ends: now + 5 * MIN + 12000, agent: 'pepper', rang: 0 }],
     design: null,
     design_history: [],
     house: { devices: [], scenes: [], agents: [] },
@@ -124,9 +125,9 @@
     settings: {
       agents: [
         { id: 'bob', name: 'Bob', wake: ['hey bob'], color: '#2F6FED', calendar: true,
-          permissions: { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, camera: false, speak_first: 'ask' } },
+          permissions: { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, announce: true, camera: false, speak_first: 'ask' } },
         { id: 'pepper', name: 'Pepper', wake: ['hey pepper'], color: '#E5484D', calendar: true,
-          permissions: { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, camera: false, speak_first: 'ask' } }
+          permissions: { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, announce: true, camera: false, speak_first: 'ask' } }
       ],
       location: { name: 'Rivermead', lat: 45.0, lon: 10.0 },
       unit: 'F',
@@ -539,6 +540,9 @@
     S.prompt = { id: 'p1', agent: 'bob', reason: 'Dinner is in 20 minutes. Want me to preheat the oven?', mode: 'ask', ends: now + 30000 };
   } else if (scenario === 'prompt-open') {
     S.prompt = { id: 'p2', agent: 'pepper', reason: 'The bus is running late, so I will tell you about pickup.', mode: 'open', ends: now + 5000 };
+  } else if (scenario === 'ring' || scenario === 'ring-call') {
+    S.timers.unshift({ id: 't0', label: 'Rice', ends: now - 42000, agent: 'bob', rang: now - 41000 });
+    if (scenario === 'ring-call') S.call = { agent: 'bob', phase: 'listening', caption: '', since: now - 8000 };
   } else if (scenario === 'call-listening') {
     S.call = { agent: 'bob', phase: 'listening', caption: '', since: now - 8000 };
   } else if (scenario === 'call-speaking') {
@@ -641,6 +645,8 @@
         S.feed = S.feed.filter(function (f) { return f.id !== c.id; }); push(); break;
       case 'cancel_timer':
         S.timers = S.timers.filter(function (t) { return t.id !== c.id; }); push(); break;
+      case 'stop_timers':
+        S.timers = S.timers.filter(function (t) { return !t.rang; }); push(); break;
       case 'pair_start':
         a = agent(c.agent);
         if (a) {
@@ -843,7 +849,7 @@
     } else if (c.kind === 'step_timer' && block.type === 'steps') {
       var step = block.items[c.item];
       if (!step || !step.timer_minutes) return;
-      S.timers.push({ id: 'st' + Date.now(), label: step.text.slice(0, 40), ends: Date.now() + step.timer_minutes * MIN, agent: v.agent });
+      S.timers.push({ id: 'st' + Date.now(), label: step.text.slice(0, 40), ends: Date.now() + step.timer_minutes * MIN, agent: v.agent, rang: 0 });
     } else if (c.kind === 'button' && block.type === 'buttons') {
       toast('Told ' + agentName(v.agent) + ': ' + c.button);
       return;

@@ -19,8 +19,8 @@ android {
         // work around (microphone services started at boot, Bluetooth runtime
         // permissions).
         targetSdk = 30
-        versionCode = 28
-        versionName = "0.15.1"
+        versionCode = 29
+        versionName = "0.16.0"
         ndk {
             // Fire HD 8 tablets run a 32-bit or a 64-bit userland depending on
             // the generation; ship both.
@@ -63,7 +63,7 @@ chaquopy {
         pip {
             // What musegadget needs, plus time zone data for calendars.
             install("cryptography")
-            install("websockets>=13")
+            install("websockets>=15")
             install("tzdata")
         }
     }

@@ -125,14 +125,18 @@ def test_every_persisted_file_follows_its_agent_to_the_new_id(tmp_path, native, 
     caplog.set_level(logging.INFO, logger="hubcore.migrate")
     done = migrate.run(tmp_path)
     after = tree(tmp_path)
-    # Everything under the agent folders is byte for byte what it was, now under the new ids.
+    # Everything under the agent folders is byte for byte what it was, now under the new ids ...
     for old, new in OLD.items():
         moved = {name.replace(f"agents/{old}/", ""): data for name, data in before.items()
                  if name.startswith(f"agents/{old}/")}
-        assert sorted(moved) == ["calendar.json", "house.json", "hub_chat.json", "identity.json", "pairing.json",
-                                 "sdk_token", "tiles.json"]
-        assert {name.replace(f"agents/{new}/", ""): data for name, data in after.items()
-                if name.startswith(f"agents/{new}/")} == moved
+        assert sorted(moved) == [".musegadget-state", "calendar.json", "house.json", "hub_chat.json", "identity.json",
+                                 "pairing.json", "sdk_token", "tiles.json"]
+        now = {name.replace(f"agents/{new}/", ""): data for name, data in after.items()
+               if name.startswith(f"agents/{new}/")}
+        # All but the pairing, which gained the device id its tokens were issued for and lost nothing.
+        was, is_ = json.loads(moved.pop("pairing.json")), json.loads(now.pop("pairing.json"))
+        assert is_ == {**was, "node_id": "homelink-00000" + ("1" if old == "bob" else "2")}
+        assert now == moved
     assert not any(name.startswith(("agents/bob", "agents/pepper")) for name in after)
     assert after["live_notes.json"] == before["live_notes.json"]              # keeps no agent ids
     saved = json.loads(after["settings.json"])
@@ -182,7 +186,9 @@ def test_a_migration_interrupted_between_the_two_renames_finishes_the_next_time(
     before = tree(tmp_path / "agents" / "pepper")
     (tmp_path / "agents" / "bob").rename(tmp_path / "agents" / "a1")           # all that got done
     migrate.run(tmp_path)
-    assert tree(tmp_path / "agents" / "a2") == before and not (tmp_path / "agents" / "pepper").exists()
+    after = tree(tmp_path / "agents" / "a2")
+    assert json.loads(after.pop("pairing.json"))["access_token"] == json.loads(before.pop("pairing.json"))["access_token"]
+    assert after == before and not (tmp_path / "agents" / "pepper").exists()
     assert migrate.run(tmp_path) == []
 
 
@@ -192,8 +198,7 @@ def test_a_migration_interrupted_after_the_settings_still_moves_the_folders(tmp_
                                         {"id": "a2", "name": "Pepper", "wake": ["hey pepper"], "color": "#E5484D"}]})
     done = migrate.run(tmp_path)
     assert not any(line.startswith("settings.json") for line in done)         # nothing left to do there
-    assert [line for line in done if line.startswith("agents/")] == ["agents/bob -> agents/a1",
-                                                                      "agents/pepper -> agents/a2"]
+    assert [line for line in done if "->" in line] == ["agents/bob -> agents/a1", "agents/pepper -> agents/a2"]
     assert (tmp_path / "agents" / "a1" / "pairing.json").exists() and (tmp_path / "agents" / "a2").is_dir()
     assert [a["name"] for a in settings.load(tmp_path)["agents"]] == ["Bob", "Pepper"]
 
@@ -233,6 +238,33 @@ def test_a_hub_with_one_old_slot_and_nothing_else_migrates_just_that_one(tmp_pat
     assert (tmp_path / "agents" / "a2" / "pairing.json").exists() and not (tmp_path / "agents" / "a1").exists()
     names = [a["name"] for a in settings.load(tmp_path)["agents"]]
     assert names == ["Assistant", "Pepper"]            # no bob folder: the first slot never was an old one
+
+
+# -- Pairings from before the SDK kept the device id ---------------------------------------------------
+
+def test_an_assistant_paired_with_an_older_hub_stays_paired(tmp_path, native):
+    """Meta's current SDK will not use a pairing that does not name its device id. Nobody should have to
+    pair again for that: every older pairing was made under the same rule, from the hub's own address."""
+    folder = tmp_path / "agents" / "a1"
+    config.save_json(config.IDENTITY_FILE, {"mac": "02:00:00:ab:cd:ef"}, folder)
+    old = {"access_token": "dev", "refresh_token": "ref", "username": "sam", "access_token_saved_at": 5}
+    config.save_json(config.PAIRING_FILE, old, folder)
+    assert config.pairing_state(folder)[0] == config.INVALID                # what the SDK makes of it
+    assert migrate.run(tmp_path) == ["agents/a1: the pairing now names its device id"]
+    state, pairing = config.pairing_state(folder)
+    assert state == config.VALID and pairing == {**old, "node_id": "homelink-abcdef"}
+    assert migrate.run(tmp_path) == []
+    hub, _ = boot(tmp_path, native)
+    assert hub.agents["a1"].identity.node_id == "homelink-abcdef"           # the id Muse knows it by
+
+
+def test_a_pairing_the_hub_cannot_name_or_that_is_already_named_is_left_alone(tmp_path):
+    named = {"access_token": "a", "refresh_token": "r", "node_id": "gadget-123456"}
+    config.save_json(config.IDENTITY_FILE, {"mac": "02:00:00:00:00:01"}, tmp_path / "agents" / "a1")
+    config.save_json(config.PAIRING_FILE, named, tmp_path / "agents" / "a1")
+    config.save_json(config.PAIRING_FILE, {"access_token": "a", "refresh_token": "r"}, tmp_path / "agents" / "a2")
+    before = tree(tmp_path)
+    assert migrate.run(tmp_path) == [] and tree(tmp_path) == before          # no address to go by for the second
 
 
 # -- "Import pairing" ---------------------------------------------------------------------------------

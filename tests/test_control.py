@@ -72,7 +72,7 @@ def test_an_agent_moves_the_screen_and_opens_a_story_only_when_allowed(tmp_path,
         assert status["screen"] == {"page": "calendar"}
         assert status["headlines"] == [{"n": 1, "title": "Rates hold", "source": "NPR", "category": "Business"},
                                        {"n": 2, "title": "No link", "source": "BBC", "category": "General"}]
-        assert status["you_may"] == {"screen": True, "views": True, "settings": True, "handoff": True,
+        assert status["you_may"] == {"screen": True, "views": True, "announce": True, "settings": True, "handoff": True,
                                      "design": True, "music": True, "house": True, "camera": False,
                                      "speak_first": "ask"}
 

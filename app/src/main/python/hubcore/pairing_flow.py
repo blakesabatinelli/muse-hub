@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 
 WINDOW_S = 600
 BLE_SHUTDOWN_DELAY_S = 1.5
+NETWORK_CHECK_S = 10.0          # how often the open window checks that the hub is online
 
 
 class _NativeTransport:
@@ -49,9 +50,38 @@ class _NativeTransport:
 
 
 class _Network:
-    @staticmethod
-    def is_online() -> bool:
-        return network.is_online()
+    """Whether the hub is online, for setup.
+
+    A real check can take several seconds, and the Muse app gives up on a device that has not
+    described itself after about three. So a thread keeps checking while the window is open, and
+    describing the device (``cached_online``) reads the last answer at once. Until the first answer
+    the hub is taken to be online: it nearly always is, and setup itself checks again before it
+    accepts anything.
+    """
+
+    def __init__(self, refresh_s: float = NETWORK_CHECK_S) -> None:
+        self._refresh_s = refresh_s
+        self._online = True
+        self._stopped = threading.Event()
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, name="hub-network-check", daemon=True).start()
+
+    def _run(self) -> None:
+        while True:
+            self._online = network.is_online()
+            if self._stopped.wait(self._refresh_s):
+                return
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    def is_online(self) -> bool:
+        self._online = network.is_online()
+        return self._online
+
+    def cached_online(self) -> bool:
+        return self._online
 
     @staticmethod
     def current_connection_entry() -> dict:
@@ -61,11 +91,12 @@ class _Network:
             return {"ssid": network.CURRENT_CONNECTION_LABEL, "rssi": -40, "secure": False}
 
 
-def save_pairing(credentials: Credentials, commit, directory: Path, sdk_token: str | None,
+def save_pairing(credentials: Credentials, commit, directory: Path, sdk_token: str | None, node_id: str,
                  fetch=muse_api.fetch_vms_with_status) -> None:
     """Check the device token against the Muse API, then store the pairing.
 
-    The same record ``musegadget.pair`` writes, in this agent's directory.
+    The same record ``musegadget.pair`` writes, in this agent's directory. ``node_id`` is the device
+    id setup offered: the tokens are issued for it, so it is kept with them.
     """
     api_url = credentials.api_url if credentials.api_url.startswith("https://") else ""
     api_url_v2 = credentials.api_url_v2 if credentials.api_url_v2.startswith("https://") else ""
@@ -83,10 +114,17 @@ def save_pairing(credentials: Credentials, commit, directory: Path, sdk_token: s
         "noise_host": credentials.noise_host,
         "access_token_saved_at": int(time.time()),
         "sdk_token_hint": config.sdk_token_hint(sdk_token),
+        "node_id": node_id,
     }
+    if credentials.preferred_vm_id:
+        record["preferred_vm_id"] = credentials.preferred_vm_id     # the Muse the app was on during setup
 
     def save() -> bool:
-        config.save_json(config.PAIRING_FILE, record, directory)
+        try:
+            config.save_pairing(record, directory)      # in place of whatever was paired here before
+        except OSError as exc:
+            log.warning("could not save the pairing (%s)", type(exc).__name__)
+            return False
         return True
 
     if not commit(save):
@@ -105,6 +143,8 @@ class PairingFlow:
         self._window_s = window_s
         self._shutdown_delay_s = shutdown_delay_s
         self._controller: SetupController | None = None
+        self._network = _Network()
+        self._node_id = ""
         self._window: threading.Timer | None = None
         self._lock = threading.Lock()
         self._closed = False
@@ -117,13 +157,15 @@ class PairingFlow:
         sdk_token = config.sdk_token(self._directory)   # ValueError for a malformed token
         ident = identity.load_or_create(self._directory)
         self.ble_name = ident.ble_name
+        self._node_id = ident.setup_node_id
         pairing = PairingSession(
-            node_id=ident.node_id, device_id=ident.device_id, mac=ident.mac,
+            node_id=self._node_id, device_id=ident.device_id, mac=ident.mac,
             firmware_version=SDK_VERSION, sdk_token=sdk_token,
         )
+        self._network.start()
         self._controller = SetupController(
             pairing=pairing, identity=ident, version=SDK_VERSION,
-            transport=_NativeTransport(self._native), network=_Network(),
+            transport=_NativeTransport(self._native), network=self._network,
             provision=lambda credentials, commit: self._provision(credentials, commit, sdk_token),
             on_complete=self._complete,
         )
@@ -138,7 +180,7 @@ class PairingFlow:
     def _provision(self, credentials, commit, sdk_token) -> None:
         self._on_step("verifying", "Checking with Muse")
         try:
-            save_pairing(credentials, commit, self._directory, sdk_token, self._fetch)
+            save_pairing(credentials, commit, self._directory, sdk_token, self._node_id, self._fetch)
         except ProvisionFailed as exc:
             self._on_step("failed", {
                 "auth_failed": "Muse did not accept this device. Check the SDK token and try again.",
@@ -180,6 +222,7 @@ class PairingFlow:
             if self._closed:
                 return
             self._closed = True
+        self._network.stop()
         if self._window is not None:
             self._window.cancel()
         if self._controller is not None:
@@ -189,6 +232,24 @@ class PairingFlow:
         except Exception:
             log.warning("could not close Bluetooth setup")
         self._on_step("closed", "")
+
+
+# What this hub's device id began with until Meta's SDK kept the id with the pairing (December 2026).
+LEGACY_NODE_PREFIX = "homelink-"
+
+
+def with_node_id(pairing, saved_identity):
+    """``pairing`` with the device id its tokens were issued for.
+
+    Pairings saved before the SDK kept that id name none, and the current SDK will not use them. Every
+    one of them was made as ``homelink-`` and the end of the hub's own address, so nobody has to pair
+    again. Returns the same object when there is nothing to add (or nothing to go by).
+    """
+    if not isinstance(pairing, dict) or config.pairing_problem(pairing) != config.NO_NODE_ID:
+        return pairing
+    mac = saved_identity.get("mac") if isinstance(saved_identity, dict) else None
+    node_id = LEGACY_NODE_PREFIX + mac.replace(":", "")[-6:] if isinstance(mac, str) else ""
+    return {**pairing, "node_id": node_id} if config.NODE_ID_RE.fullmatch(node_id) else pairing
 
 
 def import_pairing(import_dir, directory) -> str | None:
@@ -205,6 +266,7 @@ def import_pairing(import_dir, directory) -> str | None:
         return f"Put identity.json and pairing.json in {source} first."
     if not isinstance(saved_identity.get("mac"), str):
         return "identity.json has no device identity."
+    saved_pairing = with_node_id(saved_pairing, saved_identity)
     problem = config.pairing_problem(saved_pairing)
     if problem:
         return problem

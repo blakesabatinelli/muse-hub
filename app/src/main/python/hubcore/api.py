@@ -44,10 +44,17 @@ def stop() -> None:
 
 
 def busy() -> bool:
-    """True while a conversation is running or a pairing is in progress (hubboot waits for this
-    before it restarts the app for a live update)."""
+    """True while a restart would be noticed: a conversation, a pairing, a timer ringing or about to
+    (hubboot waits for this before it restarts the app for a live update)."""
     hub = _hub
     return bool(hub is not None and hub.busy())
+
+
+def health() -> dict | None:
+    """How the running hub is doing (``Hub.health``), None when there is none. hubboot trusts new code
+    only when this says the loop is turning and the screen has drawn itself."""
+    hub = _hub
+    return None if hub is None else hub.health()
 
 
 def command(raw: str) -> None:

@@ -7,6 +7,7 @@ Most fixes need only the tablet. A few need the computer you installed from and 
 cable (`adb`).
 
 - [The assistant does not wake](#the-assistant-does-not-wake)
+- [It wakes, but does not answer or misses words](#it-wakes-but-does-not-answer-or-misses-words)
 - [The hub wakes when nobody called it](#the-hub-wakes-when-nobody-called-it)
 - [Pairing fails](#pairing-fails)
 - [An assistant shows Offline or Needs attention](#an-assistant-shows-offline-or-needs-attention)
@@ -43,9 +44,9 @@ cable (`adb`).
    - Phrases of two words that start with "hey" work best. Try "hey" plus the name.
    - Letters, spaces and apostrophes only. A phrase with digits or symbols is dropped.
    - Two assistants cannot share a phrase.
-   - The phrase must come at the start of what you say. The hub allows one stray
-     word before it, two at sensitivity 5 (Eager) and none at sensitivity 1
-     (Strict).
+   - From sensitivity 3 (the normal setting) up, the phrase counts wherever it comes
+     in what the hub hears. At 2 only one word may come before it, and at 1 (Strict)
+     none.
    - If the name is not a common English word, try a phrase of ordinary words
      instead. This is a limit of the model. The hub cannot work around it.
 5. **Raise the Wake word sensitivity** under **Microphone** in Settings. At 4 or 5 it
@@ -54,11 +55,33 @@ cable (`adb`).
    make recognition worse. The microphone is on the tablet, so distance matters.
 7. **See what the hub heard.** Run `tools/diagnose.sh --watch`, say the phrase, and
    press Ctrl-C. Look in `../hub-watch.txt` for the tag `HubWake`. A line "wake phrase:
-   ..." means it heard the phrase. "wake phrase too quiet for this sensitivity"
+   hey sage, over 120 to 410 ms ago" means it heard the phrase, and when it ended. "wake phrase too quiet for this sensitivity"
    means it heard it but the speech was too quiet at the current sensitivity.
    Other tags that help: `HubMic` (microphone), `HubService`, `HubNative`.
 8. **Music or a conversation is running.** The hub does not listen for the phrase
    during a conversation.
+
+## It wakes, but does not answer or misses words
+
+You can say the name and the question in one breath. The hub keeps every word from the
+end of the name on and sends them when Muse is ready, so there is no need to wait for
+the chime. The chime plays only when you stop after the name.
+
+- **"Muse did not take that as meant for <name>. Say it again."** Muse heard something
+  and judged that it was not said to the assistant. That is how it ignores side talk
+  and the television. Say it again, closer to the tablet or with the television
+  lower.
+- **"Muse would not open <name>'s hub chat just now. This conversation goes to the main
+  chat."** Muse refused the hub's own chat for this conversation. The next one asks for
+  it again. Nothing to fix.
+- **It says Listening and then ends without an answer.** Look at the log
+  (`tools/diagnose.sh --watch`). "timing: Muse opened 700 ms after the wake phrase, 1.2 s
+  of sound was waiting" means your words were kept and sent. "call: Muse sent ..." lines
+  show what Muse did with them. "voice line: ended ..." again and again with long
+  pauses means Muse closes the connection that waits for conversations. The hub then
+  opens one when you speak, which costs about a second but loses no words.
+- **It answers "yes?" to the bare name.** It heard the name as part of the question.
+  Say the question straight after the name.
 
 ## The hub wakes when nobody called it
 
@@ -99,6 +122,10 @@ What the hub says, and what to do:
 | "The tablet's certificate store is not usable." | The hub builds its own list of trusted certificates from the tablet's, and the Muse SDK refuses to connect if it cannot. Reinstalling or updating the tablet's system software may help. This is rare. |
 | "End the conversation first." | You cannot pair during a conversation. |
 
+If the phone finds the hub and drops it a few seconds later, check that the tablet has
+0.16 or newer installed (`tools/diagnose.sh` prints the version). Older versions could
+answer the phone too slowly.
+
 If the Muse app on the phone cannot connect, or fails with a generic Bluetooth
 error, switch the phone's Bluetooth off and on, close the Muse app and open it again,
 and retry. A common cause is a stale Bluetooth connection on the phone. (Android
@@ -117,6 +144,7 @@ The assistant's card in Settings has a detail line. What the common ones mean:
 | "Connection lost; reconnecting" | The tablet lost its network or Muse's service dropped. It retries by itself. Check Wi-Fi. |
 | "Muse rejected the device token; retrying" | The saved pairing is no longer accepted. **Unpair** and pair again. |
 | "Muse refused the connection; retrying" | Muse refused the connection. Check the account is active and the SDK token has not been revoked. Retry later. If it persists, unpair and pair again. |
+| "Connection stopped. Trying again" | Something unexpected ended the connection. The hub starts it again by itself, after 5 seconds at first and at most 5 minutes. |
 | "Removed in the Muse app" | The device was removed in the Muse app. The assistant shows **Not paired**. Pair again. |
 | "Not set up" | No pairing. Pair. |
 
@@ -143,9 +171,10 @@ What to do:
 
 1. Wait a minute or two and try again.
 2. Check that the assistant is **Online** in Settings.
-3. If Muse keeps refusing the hub's own chat, the hub falls back to the main chat and
-   shows "main chat" beside the assistant in Settings. This is a limit of Muse, not
-   something to fix on the hub. Pairing again starts a new hub chat.
+3. If Muse will not make the hub's own chat when the hub connects, conversations go to
+   the main chat until the next connection, and Settings shows "main chat" beside the
+   assistant. A chat that is refused for one conversation is asked for again by the
+   next. This is a limit of Muse, not something to fix on the hub.
 4. Look at the log (`tools/diagnose.sh`) for lines such as "a hub message was not
    accepted in the hub chat (..., HTTP 409)" and "the hub chat kept refusing
    messages; starting a new one". The text of messages is never logged.
@@ -264,8 +293,13 @@ exists only when the hub has the live update loader.
 | "Not following the repository" | The switch **Follow the repository** is off. Turn it on. |
 | "Not checked yet" | It has not checked yet. The first check is about 20 seconds after the app starts. |
 
+"There is a newer version of the hub. It needs a new install on this tablet." The
+repository has moved on to a version that needs parts only an install can bring.
+The tablet keeps running what it has until you run `./build.sh --install`.
+
 If a pushed commit crashed or broke the hub, the hub goes back to the last good code
-by itself and shows "Undone: ...". You can also tap **Previous version** or
+by itself and shows "Undone: ...". Broke includes a blank screen and a hub that looks
+fine and does nothing. You can also tap **Previous version** or
 **Factory version** (it asks you to confirm). A new install (`./build.sh --install`)
 always resets the hub to the installed code.
 
@@ -274,8 +308,13 @@ always resets the hub to the installed code.
 - **The screen turns off or the Fire launcher comes back.** Run `tools/fire-setup.sh`
   again, and read what it says about the stock launcher.
 - **No keyboard.** Run `tools/keyboard.sh`.
-- **No spoken announcements or timer alerts.** The tablet needs a text-to-speech
-  engine. Without one you get a chime and a card.
+- **A timer keeps ringing.** That is intended: it rings until somebody taps **Stop** or
+  asks an assistant to stop it, and gives up after 15 minutes.
+- **An announcement was not spoken.** In the quiet hours (**Night starts** to **Night
+  ends**) and during a conversation it is only a card. **Speak up with announcements**
+  can be switched off for each assistant. The tablet also needs a text-to-speech
+  engine. Without one you get a chime and a card, and a timer rings without saying its
+  name.
 - **The assistant's voice is too quiet or too loud.** **Voice level** in Settings,
   and the tablet's volume.
 - **A conversation ends too soon.** Raise **Call idle seconds** (8 to 120).

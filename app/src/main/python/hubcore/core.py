@@ -20,13 +20,15 @@ from pathlib import Path
 
 from musegadget import config, identity, tls
 from musegadget.link_client import HttpStreamError, RequestRejected, acknowledgement
+from musegadget.voice_call import FRAME_SECONDS
 
-from hubcore import __version__, agent_calendar, env, feeds, migrate, settings as settings_store, views
-from hubcore.calls import CallView, HubAudio, auto_threshold, run_call
+from hubcore import __version__, agent_calendar, env, feeds, keep, migrate, settings as settings_store, views
+from hubcore.calls import CallView, HubAudio, VoiceLine, auto_threshold, refused, run_call
 from hubcore.commands import GUIDE, MODEL_ID, MODEL_NAME, HubExecutor
 from hubcore.control import HOUSE_FILE, TILE_SLOTS, TILES_FILE, AgentControl
 from hubcore.link import AgentLink, run_link
 from hubcore.pairing_flow import PairingFlow, import_pairing
+from hubcore.timers import TimerControl
 
 log = logging.getLogger(__name__)
 
@@ -35,13 +37,18 @@ WEATHER_EVERY_S = 15 * 60
 CALENDAR_EVERY_S = 10 * 60
 NEWS_EVERY_S = 10 * 60
 REPLY_MINUTES = 30
-MAX_TIMERS = 12
 CHAT_FILE = "hub_chat.json"
 CALENDAR_FILE = "calendar.json"
 CHAT_INTRO = ("This is the kitchen hub's own chat. Conversations people have with you at the "
               "kitchen counter are kept here, apart from your main chat. No reply is needed.")
 STARTUP_CALENDAR_S = 180        # first calendar request after a restart, when an older one is held
 TAIL_DRAIN_S = 0.6      # let the last words leave the speaker before the end chime
+WAKE_CHIME_S = 0.12     # after a wake phrase, long enough to hear whether they went straight on talking
+WAKE_CHIME_TRIES = 15   # and when that was too soon to tell, this many more frames
+RELINK_S = (5, 300)     # an assistant's connection that stopped with an error starts again: first and longest pause
+RELINK_GOOD_S = 60      # one that was up this long starts the pauses over
+STEP_LOG_S = 600        # one failing step of the once-a-second loop is logged this often
+STEP_FAILING_S = 10     # and counts as failing this long after its last error
 
 
 def now_ms() -> int:
@@ -57,12 +64,17 @@ class Agent:
         self.detail = "Not set up"
         self.link: AgentLink | None = None
         self.task: asyncio.Task | None = None
+        self.line: VoiceLine | None = None      # open for conversations before anyone speaks
+        self.line_task: asyncio.Task | None = None
+        self.failures = 0                       # connections in a row that stopped with an error
+        self.retry_at: float | None = None      # monotonic time of the next try, None = none planned
+        self.online_at: float | None = None
         saved = config.load_json(CHAT_FILE, directory) or {}
         self.chat_id: str = saved.get("session_id") if isinstance(saved.get("session_id"), str) else ""
         self.chat_created = bool(self.chat_id and saved.get("created"))
-        # Muse would not use the chat. Remembered, so a refusal costs one slow
-        # call, not one per restart; pairing again clears it.
-        self.chat_refused = bool(self.chat_id and saved.get("refused"))
+        # Muse would not use the chat when the link last came up. Never saved: a refusal is about
+        # now, and the next connection asks again. (Before 0.16 one bad moment was remembered for good.)
+        self.chat_refused = False
         # A second side chat for the hub's own housekeeping requests (calendar
         # sync), so they never clutter the chat people talk in.
         self.sync_chat_id: str = saved.get("sync_id") if isinstance(saved.get("sync_id"), str) else ""
@@ -118,8 +130,7 @@ class Agent:
 
     def save_chat(self) -> None:
         config.save_json(CHAT_FILE, {"session_id": self.chat_id, "created": self.chat_created,
-                                     "refused": self.chat_refused, "sync_id": self.sync_chat_id},
-                         self.directory)
+                                     "sync_id": self.sync_chat_id}, self.directory)
 
     def save_calendar(self) -> None:
         config.save_json(CALENDAR_FILE, {"events": self.cal_events, "updated": self.cal_updated,
@@ -153,7 +164,7 @@ class Agent:
             return None
 
 
-class Hub(AgentControl):
+class Hub(AgentControl, TimerControl):
     def __init__(self, files_dir, import_dir, timezone: str, native, *,
                  fetch_feeds: bool = True, call_runner=run_call) -> None:
         self.files = Path(files_dir)
@@ -167,7 +178,6 @@ class Hub(AgentControl):
         self.call: dict | None = None
         self.pairing: dict | None = None
         self.feed: list[dict] = []
-        self.timers: list[dict] = []
         self.weather: dict | None = None
         self.calendar = {"events": [], "calendars": [], "updated": 0, "error": None}
         self.news = {"items": [], "sources": [], "updated": 0, "error": None}
@@ -182,16 +192,35 @@ class Hub(AgentControl):
         self._stopping = False
         self._audio: HubAudio | None = None
         self._refresh = None
-        self._max_timers = MAX_TIMERS
+        self._keep = keep.Keeper(self.files)
+        self._cards_touched = False
+        self._beat = float("-inf")                  # monotonic time the once-a-second loop last came round
+        self._drawn = float("-inf")                 # and when the screen last said it had drawn itself
+        self._step_errors: dict[str, dict] = {}     # step of that loop -> when it last failed and was last logged
         self._init_control()
+        self._init_timers()
 
     @staticmethod
     def _now_ms() -> int:
         return now_ms()
 
     def busy(self) -> bool:
-        """A conversation is running or a pairing is in progress. Any thread; a plain read."""
-        return bool(self.call or self.pairing)
+        """No moment to restart the app: a conversation, a pairing, or a timer ringing or nearly done.
+        Any thread; plain reads."""
+        return bool(self.call or self.pairing or self._timer_soon())
+
+    def health(self) -> dict:
+        """What hubboot asks before it trusts new code. Any thread; plain reads.
+
+        ``beat``: seconds since the loop that runs timers and everything else last came round.
+        ``drawn``: seconds since the screen said it had drawn itself, None when it never has.
+        ``failing``: steps of that loop that are throwing errors now.
+        """
+        now = time.monotonic()
+        return {"beat": now - self._beat,
+                "drawn": now - self._drawn if self._drawn > float("-inf") else None,
+                "failing": sorted(name for name, last in list(self._step_errors.items())
+                                  if now - last["at"] < STEP_FAILING_S)}
 
     # -- Lifecycle --------------------------------------------------------------
 
@@ -229,6 +258,7 @@ class Hub(AgentControl):
                     agent.cal_ask_at = self._clock() + STARTUP_CALENDAR_S
             if agent.paired:
                 self._start_link(agent)
+        self._restore()
         self._tasks = [asyncio.create_task(self._tick_loop())]
         if self._fetch_feeds:
             self._tasks.append(asyncio.create_task(self._feeds_loop()))
@@ -245,15 +275,19 @@ class Hub(AgentControl):
         tasks = list(self._tasks)
         if self.call:
             tasks.append(self.call["task"])
+        lines = []
         for agent in self.agents.values():
             if agent.link is not None:
                 agent.link.stop()
-            if agent.task is not None:
-                tasks.append(agent.task)
+            tasks += [task for task in (agent.task, agent.line_task) if task is not None]
+            lines += [agent.line] if agent.line is not None else []
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*(line.drop() for line in lines), return_exceptions=True)
         self.native.micMode("off")
+        self._cards_tick()
+        await self._keep.close()
 
     def stop_thread(self) -> None:
         loop = self._loop
@@ -289,6 +323,7 @@ class Hub(AgentControl):
     # -- Screen -------------------------------------------------------------------
 
     def _changed(self) -> None:
+        self._cards_touched = True
         if not self._dirty and self._loop is not None:
             self._dirty = True
             self._loop.call_soon(self._flush)
@@ -344,6 +379,12 @@ class Hub(AgentControl):
     def agent_status(self, agent_id: str, status: str, detail: str) -> None:
         """Called by ``AgentLink`` on the loop."""
         agent = self.agents[agent_id]
+        if status == "online":
+            agent.online_at = self._clock()
+            if agent.line is not None and agent.line_task is None:
+                agent.line_task = asyncio.create_task(agent.line.hold())
+            elif agent.line is not None:
+                agent.line.nudge()              # Muse is reachable again: no need to sit out a long pause
         if (agent.status, agent.detail) != (status, detail):
             agent.status, agent.detail = status, detail
             self._changed()
@@ -357,6 +398,7 @@ class Hub(AgentControl):
         their thread, so nothing said at the counter lands in the main chat.
         """
         agent = self.agents[agent_id]
+        agent.chat_refused = False
         try:
             side = await asyncio.wait_for(session.open_side_chat(agent.chat_id), 20)
             if not side.exists:
@@ -369,8 +411,8 @@ class Hub(AgentControl):
             raise
         except (HttpStreamError, RequestRejected) as exc:
             log.warning("%s: Muse refused the hub chat (%s)", agent_id, getattr(exc, "status", "?"))
-            agent.chat_refused = True
-            agent.save_chat()
+            # Only a chat that was never made: one people already talk in is tried again by the next call.
+            agent.chat_refused = not agent.chat_created
         except Exception as exc:
             log.warning("%s: hub chat check failed: %s", agent_id, type(exc).__name__)
         self._changed()
@@ -390,6 +432,7 @@ class Hub(AgentControl):
             self._changed()
             return
         agent.link = link
+        agent.line = VoiceLine(agent.directory, agent.identity)     # opened once the link is up
         agent.status, agent.detail = "connecting", "Connecting to Muse"
         agent.task = asyncio.create_task(run_link(link, agent.directory))
         agent.task.add_done_callback(lambda task, a=agent: self._link_done(a, task))
@@ -399,16 +442,25 @@ class Hub(AgentControl):
         if agent.task is not task or self._stopping:
             return
         agent.task = agent.link = None
+        self._close_line(agent)
         if task.cancelled():
             return
         error = task.exception()
+        if error is None:
+            agent.status, agent.detail = "offline", "Stopped"
+            self._changed()
+            return
+        if agent.online_at is not None and self._clock() - agent.online_at >= RELINK_GOOD_S:
+            agent.failures = 0
+        first, longest = RELINK_S
+        pause = min(longest, first * 2 ** min(agent.failures, 10))
+        agent.failures += 1
+        agent.online_at, agent.retry_at = None, self._clock() + pause
+        log.error("link for %s stopped: %s; trying again in %d s", agent.id, type(error).__name__, pause)
         if isinstance(error, tls.TrustStoreError):
             agent.status, agent.detail = "error", "The tablet's certificate store is not usable"
-        elif error is not None:
-            log.error("link for %s stopped: %s", agent.id, type(error).__name__)
-            agent.status, agent.detail = "error", "Connection stopped unexpectedly"
         else:
-            agent.status, agent.detail = "offline", "Stopped"
+            agent.status, agent.detail = "offline", "Connection stopped. Trying again"
         self._changed()
 
     def _stop_link(self, agent: Agent) -> None:
@@ -417,6 +469,30 @@ class Hub(AgentControl):
         if agent.task is not None:
             agent.task.cancel()
         agent.link = agent.task = None
+        agent.retry_at = None
+        self._close_line(agent)
+
+    def _close_line(self, agent: Agent) -> None:
+        line, task = agent.line, agent.line_task
+        agent.line = agent.line_task = None
+        if task is not None:
+            task.cancel()
+        if line is not None:
+            self._spawn(line.drop())
+
+    def _links_tick(self) -> None:
+        for agent in self.agents.values():
+            if agent.task is not None and config.pairing_state(agent.directory)[0] in (config.GONE, config.REJECTED):
+                # Muse removed this device, and the SDK has deleted the pairing or is about to.
+                self._stop_link(agent)
+                self._forget_control(agent)
+                self._forget_agent_calendar(agent)
+                agent.status, agent.detail = "unpaired", "Removed in the Muse app"
+                self._changed()
+            elif agent.retry_at is not None and self._clock() >= agent.retry_at:
+                agent.retry_at = None
+                if agent.task is None and agent.paired:
+                    self._start_link(agent)
 
     # -- Voice calls ----------------------------------------------------------------
 
@@ -424,10 +500,11 @@ class Hub(AgentControl):
         phrase = " ".join(str(phrase).lower().split())
         for spec in self.settings["agents"]:
             if phrase in spec["wake"]:
-                self._start_call(spec["id"])
+                self._start_call(spec["id"], spoken=True)
                 return
 
-    def _start_call(self, agent_id: str) -> None:
+    def _start_call(self, agent_id: str, spoken: bool = False) -> None:
+        """``spoken``: started by the wake phrase, so what was said after it belongs to the conversation."""
         if self.call or agent_id not in self.agents:
             return
         spec, agent = self._agent_spec(agent_id), self.agents[agent_id]
@@ -441,7 +518,6 @@ class Hub(AgentControl):
         if self.prompt:
             self._prompt_overtaken(agent_id)
         self._music_for_call()
-        self.native.chime("wake")
         self.article = None
         self.native.closeArticle()          # the conversation takes the screen
         audio = HubAudio(self.native)
@@ -455,46 +531,69 @@ class Hub(AgentControl):
         view = CallView(self._changed)
         holder: dict = {}
         self._audio = audio
-        self.native.micMode("call")
+        if spoken:
+            self.native.micMode("question")     # from the end of the wake phrase on, not from now on
+            self._spawn(self._chime_unless_asking(audio, ambient))
+        else:
+            self.native.chime("wake")
+            self.native.micMode("call")
         task = asyncio.create_task(self._call_task(agent, spec, audio, view, holder))
         self.call = {"agent": agent_id, "view": view, "task": task, "holder": holder,
                      "since": now_ms()}
         self._changed()
 
+    async def _chime_unless_asking(self, audio: HubAudio, ambient: int) -> None:
+        """The chime says "go ahead". Whoever is already asking does not need it, and it would land
+        on top of their words."""
+        try:
+            name_ms = int(self.native.nameMs())
+        except Exception:
+            name_ms = 0
+        await asyncio.sleep(WAKE_CHIME_S)
+        for _ in range(WAKE_CHIME_TRIES):
+            asking = audio.asking(name_ms, ambient)
+            if asking is not None or self._audio is not audio:
+                break
+            await asyncio.sleep(FRAME_SECONDS)
+        if self._audio is audio and not asking:
+            self.native.chime("wake")
+
     async def _call_task(self, agent: Agent, spec: dict, audio: HubAudio, view: CallView,
                          holder: dict) -> None:
         failed = hung_up = False
+        name, told = spec["name"], []
+
+        def set_aside() -> None:
+            # Side talk being ignored is how Muse is meant to work. It is worth a word only when
+            # nothing in this conversation has been answered yet.
+            if not told and not view.replied:
+                told.append(True)
+                self._toast(f"Muse did not take that as meant for {name}. Say it again.")
 
         def talk(thread_id):
             return self._call_runner(
                 state_dir=agent.directory, identity=agent.identity, audio=audio, view=view,
                 idle_timeout=self.settings["call_idle_s"],
                 mic_threshold=audio.gate,
-                on_reply=lambda text: self._add_feed(agent.id, "reply", spec["name"], text, REPLY_MINUTES),
+                on_reply=lambda text: self._add_feed(agent.id, "reply", name, text, REPLY_MINUTES),
                 holder=holder, thread_id=thread_id, adapt_gate=not self.settings["mic_threshold"],
-                on_suppressed=lambda count: count == 1 and self._toast(
-                    f"{spec['name']} heard that but Muse set it aside. {spec['name']} may be busy with "
-                    "something else. Try again in a moment.", "error"),
+                on_suppressed=set_aside, line=agent.line,
             )
 
         try:
             thread_id = agent.chat_id if agent.chat == "dedicated" else None
             if agent.chat == "pending":
-                self._toast(f"{spec['name']}'s hub chat is not set up yet, so this goes to the main chat.")
+                self._toast(f"{name}'s hub chat is not set up yet, so this goes to the main chat.")
             try:
                 reason = await talk(thread_id)
-            except (asyncio.CancelledError, LookupError):
-                raise
             except Exception as exc:
-                if thread_id is None or view.phase != "connecting":
+                if thread_id is None or view.phase != "connecting" or not refused(exc):
                     raise
-                # Muse never admitted the call on the hub's chat. Say so and use the main chat.
-                log.warning("call with %s on the hub chat failed (%s); using the main chat",
-                            agent.id, type(exc).__name__)
-                agent.chat_refused = True
-                agent.save_chat()
-                self._toast(f"{spec['name']} would not open the hub's own chat. Using the main chat.", "error")
-                self._changed()
+                # Muse answered and would not open the hub's chat. This one conversation goes to the
+                # main chat; the next one asks for the hub's chat again.
+                log.warning("call with %s: Muse would not open the hub chat (%s, HTTP %s); using the main chat "
+                            "this once", agent.id, type(exc).__name__, getattr(exc, "status", "-"))
+                self._toast(f"Muse would not open {name}'s hub chat just now. This conversation goes to the main chat.")
                 reason = await talk(None)
             log.info("call with %s ended: %s", agent.id, reason)
             # The conversation may have added or moved an event: ask again shortly.
@@ -586,6 +685,7 @@ class Hub(AgentControl):
             paired.chat_created = paired.chat_refused = False    # a new pairing may be a new account
             paired.chat_id, paired.sync_chat_id = str(uuid.uuid4()), str(uuid.uuid4())
             paired.save_chat()
+            paired.identity = identity.load_or_create(paired.directory)     # with this pairing's device id
             self._forget_control(paired)
             self._forget_agent_calendar(paired)
             self._start_link(self.agents[agent_id])
@@ -622,7 +722,10 @@ class Hub(AgentControl):
         if agent is None:
             return
         self._stop_link(agent)
-        config.delete_json(config.PAIRING_FILE, agent.directory)
+        try:
+            config.forget_owner(agent.directory)        # the pairing and everything the SDK kept beside it
+        except OSError:
+            config.delete_json(config.PAIRING_FILE, agent.directory)
         self._forget_control(agent)
         self._forget_agent_calendar(agent)
         agent.status, agent.detail = "unpaired", "Not set up"
@@ -670,7 +773,7 @@ class Hub(AgentControl):
         self._toast("SDK token saved. Pair (or pair again) to use it.")
         self._changed()
 
-    # -- Feed and timers (also called by agents' commands, from worker threads) -------
+    # -- Cards (also called by agents' commands, from worker threads) -------
 
     def _add_feed(self, agent_id: str, kind: str, title: str, text: str, minutes: float | None,
                   item_id: str | None = None, extra: dict | None = None) -> str:
@@ -706,36 +809,6 @@ class Hub(AgentControl):
             return before - len(self.feed)
         return self._ask(clear)
 
-    def announce(self, agent_id: str, text: str) -> None:
-        def run() -> None:
-            self._add_feed(agent_id, "announce", self._agent_spec(agent_id)["name"], text, 120)
-            if not self.call:
-                self.native.chime("timer")
-                self.native.say(text)
-        self._post(run)
-
-    def set_timer(self, agent_id: str, label: str, minutes: float) -> str:
-        timer_id = uuid.uuid4().hex[:10]
-
-        def add() -> None:
-            if len(self.timers) >= MAX_TIMERS:
-                raise ValueError(f"the hub already has {MAX_TIMERS} timers")
-            self.timers.append({"id": timer_id, "label": label, "agent": agent_id,
-                                "ends": now_ms() + int(minutes * 60_000)})
-            self.timers.sort(key=lambda timer: timer["ends"])
-            self._changed()
-        self._ask(add)
-        return timer_id
-
-    def cancel_timers(self, label: str | None) -> int:
-        def cancel() -> int:
-            before = len(self.timers)
-            self.timers = [timer for timer in self.timers
-                           if label is not None and timer["label"].lower() != label.lower()]
-            self._changed()
-            return before - len(self.timers)
-        return self._ask(cancel)
-
     def status_for_agent(self, agent_id: str) -> dict:
         def read() -> dict:
             return {
@@ -745,7 +818,8 @@ class Hub(AgentControl):
                                 if item.get(key) is not None} for item in self.feed
                                if item["agent"] == agent_id and item["kind"] in ("card", "announce")],
                 "timers": [{"label": timer["label"],
-                            "seconds_left": max(0, (timer["ends"] - now_ms()) // 1000)}
+                            "seconds_left": max(0, (timer["ends"] - now_ms()) // 1000),
+                            **({"ringing": True} if timer["rang"] else {})}
                            for timer in self.timers],
                 "in_conversation": bool(self.call),
                 **self._control_status(agent_id),
@@ -756,52 +830,79 @@ class Hub(AgentControl):
 
     async def _tick_loop(self) -> None:
         while True:
+            try:
+                self.tick()
+            except Exception:                   # each step has its own net; this one is for the loop itself
+                log.exception("the once-a-second loop failed")
             await asyncio.sleep(1)
-            self.tick()
 
     def tick(self) -> None:
+        """Once a second. Each step stands alone: one that fails is logged and tried again next
+        second, and the others, the timers above all, carry on."""
+        for name, step in (("timers", self._timers_tick), ("links", self._links_tick), *self._control_steps(),
+                           ("calendar", self._calendar_sync_tick), ("cards", self._cards_tick)):
+            try:
+                step()
+            except Exception:
+                self._step_failed(name)
+        self._beat = time.monotonic()
+
+    def _step_failed(self, name: str) -> None:
+        now = time.monotonic()
+        last = self._step_errors.setdefault(name, {"at": now, "logged": float("-inf")})
+        last["at"] = now
+        if now - last["logged"] >= STEP_LOG_S:
+            last["logged"] = now
+            log.exception("the once-a-second step \"%s\" failed; the rest carries on", name)
+
+    def _cards_tick(self) -> None:
+        """Take down what has expired, and keep a copy of what is up for after a restart."""
         stamp = now_ms()
-        self._calendar_sync_tick()
-        self._control_tick()
-        due = [timer for timer in self.timers if timer["ends"] <= stamp]
-        if due:
-            self.timers = [timer for timer in self.timers if timer["ends"] > stamp]
-            for timer in due:
-                self._add_feed(timer["agent"], "timer", "Timer done", timer["label"], 30)
-                self.native.chime("timer")
-                if not self.call:
-                    self.native.say(f"{timer['label']} timer is done.")
-            self._changed()
         if any(item["expires"] and item["expires"] <= stamp for item in self.feed):
             self.feed = [item for item in self.feed if not item["expires"] or item["expires"] > stamp]
             self._changed()
-        for agent in self.agents.values():
-            # The SDK deletes the pairing when Muse revokes it; reflect that.
-            if agent.task is not None and not agent.paired:
-                self._stop_link(agent)
-                agent.status, agent.detail = "unpaired", "Removed in the Muse app"
-                self._changed()
+        if self._cards_touched:
+            self._cards_touched = False
+            self._keep.save(keep.CARDS_FILE, {"feed": [item for item in self.feed if item["kind"] in keep.CARD_KINDS],
+                                              "views": list(self.views.values())})
+
+    def _restore(self) -> None:
+        """Timers, cards and views from before the restart. Never a reason not to start."""
+        try:
+            self._restore_timers()
+            saved = config.load_json(keep.CARDS_FILE, self.files)
+            self.feed = (self.feed + keep.read_cards(saved, self.agents, now_ms()))[:MAX_FEED]
+            self.views = keep.read_views(saved, self.agents, now_ms())
+        except Exception:
+            log.exception("could not bring back timers and cards")
 
     async def _feeds_loop(self) -> None:
         while True:
-            now = time.monotonic()
-            jobs = []
-            if now >= self._due["weather"]:
-                self._due["weather"] = now + WEATHER_EVERY_S
-                jobs.append(self._load_weather())
-            if now >= self._due["calendar"]:
-                self._due["calendar"] = now + CALENDAR_EVERY_S
-                jobs.append(self._load_calendar())
-            if now >= self._due["news"]:
-                self._due["news"] = now + NEWS_EVERY_S
-                jobs.append(self._load_news())
-            if jobs:
-                await asyncio.gather(*jobs, return_exceptions=True)
-            self._refresh.clear()
             try:
-                await asyncio.wait_for(self._refresh.wait(), 60)
-            except asyncio.TimeoutError:
-                pass
+                await self._feeds_round()
+            except Exception:
+                log.exception("loading weather, news and calendars failed; trying again in a minute")
+                await asyncio.sleep(60)
+
+    async def _feeds_round(self) -> None:
+        now = time.monotonic()
+        jobs = []
+        if now >= self._due["weather"]:
+            self._due["weather"] = now + WEATHER_EVERY_S
+            jobs.append(self._load_weather())
+        if now >= self._due["calendar"]:
+            self._due["calendar"] = now + CALENDAR_EVERY_S
+            jobs.append(self._load_calendar())
+        if now >= self._due["news"]:
+            self._due["news"] = now + NEWS_EVERY_S
+            jobs.append(self._load_news())
+        if jobs:
+            await asyncio.gather(*jobs, return_exceptions=True)
+        self._refresh.clear()
+        try:
+            await asyncio.wait_for(self._refresh.wait(), 60)
+        except asyncio.TimeoutError:
+            pass
 
     def _refresh_now(self, ask_agents: bool = True) -> None:
         self._due = {key: 0.0 for key in self._due}
@@ -977,8 +1078,12 @@ class Hub(AgentControl):
         phrases = [phrase for spec in self.settings["agents"] for phrase in spec["wake"]]
         self.native.wakePhrases(json.dumps(phrases))
 
-    def _save_settings(self, raw) -> None:
+    def _save_settings(self, raw, base=None) -> None:
+        """``base``: what the sheet showed when it opened. Only what the person changed since is
+        written, so an assistant's change made meanwhile stays."""
         self._undo = None               # a person's own save is not something to undo past
+        if isinstance(raw, dict) and isinstance(base, dict):
+            raw = settings_store.changed_only(base, raw, self.settings)
         self._apply_settings(settings_store.clean(raw))
         self._toast("Settings saved.")
 
@@ -1060,13 +1165,17 @@ class Hub(AgentControl):
             elif cmd == "set_token":
                 self._set_token(agent, message.get("token"))
             elif cmd == "save_settings":
-                self._save_settings(message.get("settings"))
+                self._save_settings(message.get("settings"), message.get("base"))
             elif cmd == "dismiss":
                 self.feed = [item for item in self.feed if item["id"] != message.get("id")]
                 self._changed()
             elif cmd == "cancel_timer":
-                self.timers = [timer for timer in self.timers if timer["id"] != message.get("id")]
-                self._changed()
+                if isinstance(message.get("id"), str):
+                    self._stop_timers(message["id"])
+            elif cmd == "stop_timers":
+                self._stop_timers()
+            elif cmd == "drawn":
+                self._drawn = time.monotonic()
             elif cmd == "refresh":
                 self._refresh_now()
             elif cmd == "open_article":

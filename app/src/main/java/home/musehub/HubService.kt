@@ -81,7 +81,8 @@ class HubService : Service() {
             // commit, and falls back by itself. hubcore must not be touched before it has run.
             val boot = Python.getInstance().getModule("hubboot")
             val importDir = File(getExternalFilesDir(null) ?: filesDir, "import")
-            val bridge = NativeBridge(speaker, mic, wake, ble, music, HubCamera(applicationContext), ::say, ::reportMic, ::relaunch)
+            val bridge = NativeBridge(speaker, mic, wake, ble, music, HubCamera(applicationContext),
+                ::say, { ttsReady }, ::reportMic, ::relaunch)
             val problem = boot.callAttr(
                 "start", filesDir.absolutePath, importDir.absolutePath, TimeZone.getDefault().id, bridge,
             ).toString()

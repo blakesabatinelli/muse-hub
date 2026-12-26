@@ -23,14 +23,17 @@ from . import fetch, store, tree, trust
 
 log = logging.getLogger("hubboot")
 
-KERNEL = 1
-HEALTHY_S = 30              # started, the screen asked for state, and this long since start
-READY_START_S = 60          # no ui_ready() this long after a restart: undo
+KERNEL = 2                  # 2: the current Muse SDK, one microphone that never closes, api.health() (0.16)
+HEALTHY_S = 30              # started, well (see _ailment), and this long since start
+READY_START_S = 60          # not well this long after a restart: undo
 READY_RELOAD_S = 30         # ... or this long after a screen reload
+BEAT_S = 10                 # the hub's own loop turns every second; quiet for this long, it has stopped
+HUNG_S = 120                # and after this long the app is started again, whatever code it runs
+HUNG_AGAIN_S = 300          # when that restart did not happen, it is tried again after this long
 BOOT_LIMIT = 3              # the third launch of a bundle that never became healthy marks it bad
 FIRST_CHECK_S = 20
 CHECK_EVERY_S = 60
-BUSY_WAIT_S = 600           # a restart waits this long for a conversation to end
+BUSY_WAIT_S = 1800          # a restart waits this long for a conversation or a ringing timer
 BUSY_POLL_S = 2
 HEALTH_TICK_S = 1.0
 FACTORY_API = "hubcore.api"
@@ -117,6 +120,7 @@ class Runtime:
         self.run_ui: str | None = None
         self.started_at: float | None = None
         self.ready_at: float | None = None
+        self.hung_at: float | None = None       # when the app was last restarted because it hung
         self.kind = "start"
         self._hash_cache: dict[str, dict] = {}
 
@@ -325,23 +329,83 @@ class Runtime:
             if self.ready_at is None:
                 self.ready_at = self.clock()
 
+    def _report(self):
+        """What the running code says about itself: a dict, None when nothing runs, the exception type's
+        name when asking failed, and "old" for code from before it could be asked (kernel 1)."""
+        ask = getattr(sys.modules.get(FACTORY_API), "health", None)
+        if ask is None:
+            return "old"
+        try:
+            report = ask()
+        except Exception as exc:
+            return type(exc).__name__
+        return report if isinstance(report, dict) else None
+
+    @staticmethod
+    def _seconds(report: dict, key: str) -> float:
+        value = report.get(key)
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else float("inf")
+
+    def _ailment(self, age: float) -> str:
+        """What is wrong with the code that started ``age`` seconds ago, "" when nothing is.
+
+        Loading a page proves little: a typo can leave the page blank, or kill the loop that runs
+        timers, and the page still loads. So the hub is asked whether its loop is turning without
+        errors, and whether the screen has said that it drew itself since this code (or this page) came up.
+        """
+        report = self._report()
+        if report == "old":
+            return ""
+        if not isinstance(report, dict):
+            return "the hub's logic did not answer" + (f" ({report})" if report else "")
+        if self._seconds(report, "beat") > BEAT_S:
+            return "the hub's logic stopped running"
+        failing = report.get("failing")
+        if isinstance(failing, (list, tuple)) and failing:
+            return "it keeps failing at: " + _one_line(", ".join(str(name) for name in failing), 120)
+        if self._seconds(report, "drawn") > age:
+            return "the screen stayed blank"
+        return ""
+
+    def _revive(self) -> None:
+        """The hub's loop has not turned for two minutes: nothing works, timers included. Start the app again."""
+        report = self._report()
+        with self.lock:
+            now = self.clock()
+            if (not isinstance(report, dict) or self.started_at is None or self.restarting
+                    or now - self.started_at < HUNG_S or self._seconds(report, "beat") < HUNG_S
+                    or (self.hung_at is not None and now - self.hung_at < HUNG_AGAIN_S)):
+                return
+            self.hung_at = now
+        log.error("the hub's logic stopped running; starting the app again")
+        try:
+            self.native.liveRestart()
+        except Exception as exc:
+            log.warning("the restart failed (%s)", type(exc).__name__)
+
     def health_tick(self) -> None:
+        with self.lock:
+            trying, started = self.store.data["trying"], self.started_at
+            on_trial = bool(trying) and self.run_sha == trying and started is not None and not self.restarting
+            age = self.clock() - started if started is not None else 0.0
+        if not on_trial:
+            self._revive()
+            return
+        ailment = self._ailment(age)            # asked without the lock: this is the new code answering
         action = None
         with self.lock:
-            d = self.store.data
-            trying = d["trying"]
-            if not trying or self.run_sha != trying or self.started_at is None or self.restarting:
+            if self.store.data["trying"] != trying or self.started_at != started or self.restarting:
                 return
-            age = self.clock() - self.started_at
-            if self.ready_at is not None:
+            what = "a screen reload" if self.kind == "reload" else "the restart"
+            window = READY_RELOAD_S if self.kind == "reload" else READY_START_S
+            if self.ready_at is not None and not ailment:
                 if age >= HEALTHY_S:
                     self._promote(trying)
-            else:
-                window = READY_RELOAD_S if self.kind == "reload" else READY_START_S
-                if age >= window:
-                    what = "a screen reload" if self.kind == "reload" else "the restart"
-                    log.warning("live bundle %s showed no screen within %d seconds of %s", trying[:7], window, what)
-                    action = self._undo_trying(trying, f"the screen did not load within {window} seconds of {what}")
+            elif age >= window:
+                why = (f"the screen did not load within {window} seconds of {what}" if self.ready_at is None
+                       else f"{ailment} ({window} seconds after {what})")
+                log.warning("live bundle %s is not well: %s", trying[:7], why)
+                action = self._undo_trying(trying, why)
         self.run_action(action)
 
     def _promote(self, sha: str) -> None:

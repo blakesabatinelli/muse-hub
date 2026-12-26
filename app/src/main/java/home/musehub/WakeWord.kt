@@ -8,8 +8,15 @@ import org.vosk.Model
 import org.vosk.Recognizer
 
 /**
+ * A wake phrase, in samples at [WakeWord.SAMPLE_RATE]: whatever was said after it began at the
+ * earliest [ago] samples ago, and at most the first [spread] of those are still the phrase itself.
+ */
+class Heard(val phrase: String, val ago: Int, val spread: Int)
+
+/**
  * On-device wake phrase spotting with Vosk. Audio never leaves the tablet in
- * this mode: the recogniser only knows the wake phrases and "[unk]".
+ * this mode: the recogniser only knows the wake phrases, a list of ordinary
+ * words for everything else to land on, and "[unk]".
  */
 class WakeWord(private val context: Context) {
     private var model: Model? = null
@@ -18,7 +25,8 @@ class WakeWord(private val context: Context) {
     private var phrases: List<String> = emptyList()
     private var tuning = wakeTuning(3)
     private var peak = 0            // loudest chunk of the utterance so far
-    private var lastWakeAt = 0L
+    private var fed = 0L            // samples given to this recogniser; its word times count from the first one
+    private var quietUntil = 0L     // no second wake before this many
     private val lock = Any()
 
     @Volatile var ready = false
@@ -62,13 +70,15 @@ class WakeWord(private val context: Context) {
         Log.i(TAG, "wake sensitivity $level")
     }
 
-    /** Feed 16 kHz mono audio; returns the wake phrase heard, or null. */
-    fun accept(samples: ShortArray, count: Int): String? {
+    /** Feed 16 kHz mono audio, 100 ms at a time; returns the wake phrase heard, or null. */
+    fun accept(samples: ShortArray, count: Int): Heard? {
         synchronized(lock) {
             val active = recognizer ?: return null
             peak = maxOf(peak, rmsLevel(samples, count))
+            fed += count
             val utteranceEnded = active.acceptWaveForm(samples, count)
-            val heard = matcher.observe(if (utteranceEnded) active.result else active.partialResult)
+            val report = if (utteranceEnded) active.result else active.partialResult
+            val heard = matcher.observe(report)
             if (heard == null) {
                 if (matcher.wantsReset) {
                     active.reset()
@@ -80,6 +90,8 @@ class WakeWord(private val context: Context) {
                 return null
             }
             val loudest = peak
+            // Word times only come with a finished result. Asking for one ends the utterance, and we are done with it.
+            val place = place(heard, if (utteranceEnded) report else active.result, count)
             active.reset()
             matcher.reset()
             peak = 0
@@ -87,12 +99,30 @@ class WakeWord(private val context: Context) {
                 Log.i(TAG, "wake phrase too quiet for this sensitivity ($loudest < ${tuning.minLevel})")
                 return null
             }
-            val now = System.currentTimeMillis()
-            if (now - lastWakeAt < REPEAT_GUARD_MS) return null
-            lastWakeAt = now
-            Log.i(TAG, "wake phrase: $heard")
-            return heard
+            if (fed < quietUntil) return null
+            quietUntil = fed + REPEAT_GUARD
+            Log.i(TAG, "wake phrase: $heard, over ${(place.ago - place.spread) * 1000L / SAMPLE_RATE} to ${place.ago * 1000L / SAMPLE_RATE} ms ago")
+            return place
         }
+    }
+
+    /**
+     * Where [phrase] ended, erring on the early side: a bit of the name in front of a question
+     * does no harm, a missing first word does.
+     */
+    private fun place(phrase: String, result: String, count: Int): Heard {
+        val sighted = fed - (matcher.held - 1L) * count     // the update that first showed the phrase
+        val exact = phraseEnd(result, phrase)
+        if (exact >= 0) {
+            val from = (exact * SAMPLE_RATE).toLong() - EARLY
+            return Heard(phrase, (fed - from).coerceIn(0L, LONGEST).toInt(), EARLY + LATE)
+        }
+        // A finished result may settle on other words for the same sounds ("paper" for "hey
+        // pepper"). Then only the first sighting is certain, and those words say roughly where.
+        val from = sighted - LAG
+        val end = (lastWordEnd(result, sighted.toDouble() / SAMPLE_RATE) * SAMPLE_RATE).toLong()
+        val spread = (end + 2 * LATE - from).coerceIn((EARLY + LATE).toLong(), LAG + 2L * LATE)
+        return Heard(phrase, (fed - from).coerceIn(0L, LONGEST).toInt(), spread.toInt())
     }
 
     /** Forget what was heard so far, for example after a conversation ends. */
@@ -101,6 +131,7 @@ class WakeWord(private val context: Context) {
             recognizer?.reset()
             matcher.reset()
             peak = 0
+            quietUntil = 0
         }
     }
 
@@ -118,9 +149,11 @@ class WakeWord(private val context: Context) {
         recognizer?.close()
         recognizer = null
         ready = false
+        fed = 0
+        quietUntil = 0
         val loaded = model ?: return
         try {
-            recognizer = Recognizer(loaded, SAMPLE_RATE.toFloat(), matcher.grammar)
+            recognizer = Recognizer(loaded, SAMPLE_RATE.toFloat(), matcher.grammar).also { it.setWords(true) }
             ready = true
             problem = ""
         } catch (e: IOException) {
@@ -163,6 +196,10 @@ class WakeWord(private val context: Context) {
         const val SAMPLE_RATE = 16000
         private const val MODEL_ASSET = "wake-model"
         private const val MODEL_VERSION = "small-en-us-0.15"
-        private const val REPEAT_GUARD_MS = 2500L
+        private const val REPEAT_GUARD = SAMPLE_RATE * 5L / 2
+        private const val EARLY = SAMPLE_RATE * 14 / 100        // word times came out up to 120 ms late in tests,
+        private const val LATE = SAMPLE_RATE * 15 / 100         // and about this much early
+        private const val LAG = SAMPLE_RATE / 2                 // a phrase is in sight at most this long after it was said
+        private const val LONGEST = SAMPLE_RATE * 5L
     }
 }

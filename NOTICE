@@ -2,7 +2,7 @@ Muse Hub
 
 app/src/main/python/musegadget/ is the "musegadget" package from Meta's Muse
 Gadget SDK, copied unmodified from linux/src/musegadget at commit
-f2c702b123e97f4fecdaefb29ded17bb03fab0b0
+09963075c537b223af5fca84a35e59fd831d0272
 of https://github.com/facebookincubator/muse-gadget-sdk
 Copyright (c) Meta Platforms, Inc. and affiliates. Licensed under the Apache
 License, Version 2.0 (app/src/main/python/musegadget/LICENSE).

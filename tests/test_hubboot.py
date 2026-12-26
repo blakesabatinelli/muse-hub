@@ -46,7 +46,14 @@ def api_source(tag, problem="", body=""):
         "def stop():\n"
         f"    LOG.calls.append(('stop', {tag!r}))\n"
         "def busy():\n"
-        "    return LOG.busy\n")
+        "    return LOG.busy\n"
+        "def health():\n"
+        "    return LOG.health\n")
+
+
+def well(**changes):
+    """What a hub that is fine says of itself: its loop turned just now and the screen drew just now."""
+    return {"beat": 0.4, "drawn": 0.5, "failing": [], **changes}
 
 
 def bundle_files(tag, ui_text="<html>1</html>", api=None, init="NEEDS_KERNEL = 1\n"):
@@ -163,7 +170,7 @@ class Net:
 def box(tmp_path, monkeypatch):
     """A sandbox for tests that import a (fake) hubcore: the real one is set aside and put back."""
     logs = types.ModuleType("hb_log")
-    logs.calls, logs.busy = [], False
+    logs.calls, logs.busy, logs.health = [], False, well()
     monkeypatch.setitem(sys.modules, "hb_log", logs)
     factory = tmp_path / "factory"
     (factory / "hubcore").mkdir(parents=True)
@@ -453,6 +460,90 @@ def test_no_ui_ready_within_a_minute_of_a_restart_undoes_the_bundle_with_a_resta
     assert started(box)[-1] == ("start", "old", 0)
 
 
+# Until 0.16 the check was "the page loaded". Both of these passed it: a typo that killed the loop that
+# runs timers, and one that left the screen blank.
+
+@pytest.mark.parametrize("changes, why", [
+    ({"beat": 12.0}, "the hub's logic stopped running"),
+    ({"beat": float("inf"), "drawn": None}, "the hub's logic stopped running"),
+    ({"drawn": None}, "the screen stayed blank"),
+    ({"drawn": 5000.0}, "the screen stayed blank"),                  # the screen before this one drew itself
+    ({"failing": ["timers", "house"]}, "it keeps failing at: timers, house"),
+    ("raises", "the hub's logic did not answer (KeyError)"),
+    (None, "the hub's logic did not answer"),
+])
+@hb
+def test_a_page_that_loads_is_not_enough_to_trust_new_code(tmp_path, native, box, changes, why):
+    files, clock = tmp_path / "files", Clock()
+    put_bundle(files, A, "old")
+    put_bundle(files, B, "new")
+    write_state(files, current=A, trying=B, info={B: {"message": "Typo", "author": "Bob", "at_ms": 1}})
+    rt, _ = up(tmp_path, native, clock)
+    if changes == "raises":
+        sys.modules["hubcore.api"].health = lambda: {}["beat"]
+    else:
+        box.health = well(**changes) if changes is not None else None
+    hubboot.ui_ready()                                                # the page did load
+    clock.now += 59
+    rt.health_tick()
+    assert read_state(files)["trying"] == B and native.calls == []
+    clock.now += 1
+    rt.health_tick()
+    settle_restart(rt)
+    state = read_state(files)
+    assert state["trying"] is None and state["current"] == A and B in state["bad"]
+    assert state["last_bad"]["why"] == f"{why} (60 seconds after the restart)"
+    assert native.calls == [("liveRestart",)]
+
+
+@hb
+def test_code_that_recovers_in_time_is_kept_and_code_from_before_the_check_still_runs(tmp_path, native, box):
+    files, clock = tmp_path / "files", Clock()
+    put_bundle(files, B, "new")
+    write_state(files, trying=B)
+    rt, _ = up(tmp_path, native, clock)
+    hubboot.ui_ready()
+    box.health = well(failing=["house"])
+    clock.now += 40
+    rt.health_tick()
+    assert read_state(files)["trying"] == B                           # not trusted yet, not given up on either
+    box.health = well()
+    rt.health_tick()
+    assert read_state(files)["current"] == B
+
+    # A commit made for the kernel before this one has no health() to ask: the old rule applies.
+    put_bundle(files, C, "older", api=api_source("older").replace("def health", "def _nothing"))
+    write_state(files, trying=C)
+    hubboot.stop()
+    clock = Clock()
+    rt, _ = up(tmp_path, native, clock)
+    hubboot.ui_ready()
+    clock.now += 30
+    rt.health_tick()
+    assert read_state(files)["current"] == C
+
+
+@hb
+def test_a_hub_whose_loop_hangs_is_started_again(tmp_path, native, box):
+    clock = Clock()
+    rt, _ = up(tmp_path, native, clock)                               # the code inside the app
+    for beat, wait, restarts in [(0.5, 500, 0), (100, 10, 0), (121, 10, 1), (131, 10, 1), (440, 300, 2)]:
+        box.health = well(beat=beat)
+        clock.now += wait
+        rt.health_tick()
+        assert native.calls == [("liveRestart",)] * restarts, (beat, native.calls)
+
+
+@hb
+def test_a_hub_that_is_only_just_starting_is_not_called_hung(tmp_path, native, box):
+    clock = Clock()
+    rt, _ = up(tmp_path, native, clock)
+    box.health = well(beat=float("inf"), drawn=None)
+    clock.now += 60
+    rt.health_tick()
+    assert native.calls == []
+
+
 @hb
 def test_no_ui_ready_within_thirty_seconds_of_a_screen_reload_goes_back_to_the_earlier_screens(
         tmp_path, native, box, monkeypatch):
@@ -592,7 +683,7 @@ def test_a_logic_change_restarts_the_app_but_only_when_the_room_is_quiet(tmp_pat
 
 
 @hb
-def test_a_restart_waits_ten_minutes_at_most(tmp_path, native, box):
+def test_a_restart_waits_only_so_long(tmp_path, native, box):
     files, net, clock = tmp_path / "files", good_net(), Clock()
     configure(files)
     rt, _ = up(tmp_path, native, clock, net, busy=lambda: True)
@@ -671,7 +762,7 @@ def refusal_cases():
     cases["missing init"] = (with_(drop=[prefix + "__init__.py"]), "hubcore/__init__.py is missing")
     cases["missing api"] = (with_(drop=[prefix + "api.py"]), "hubcore/api.py is missing")
     cases["syntax error"] = (with_({prefix + "oops.py": "x = 1\n" + SECRET_LINE + "\ndef (:\n"}), "hubcore/oops.py:3")
-    cases["needs a newer kernel"] = (with_(replace={prefix + "__init__.py": "NEEDS_KERNEL = 2  # new\n"}), "new install")
+    cases["needs a newer kernel"] = (with_(replace={prefix + "__init__.py": f"NEEDS_KERNEL = {boot.KERNEL + 1}  # new\n"}), "new install")
     cases["not a zip"] = (b"<html>rate limited</html>", "not a zip")
     cases["two top folders"] = (make_zip(base(), extra=[("other/readme", "x", 0o100644)]), "top-level")
     return cases
@@ -1281,7 +1372,7 @@ def test_an_undone_commit_is_toasted_and_both_agents_are_told_in_the_hub_chat(tm
         hub.tick()
         await settle(lambda: sessions["a1"].sent and sessions["a2"].sent)
         assert [e for e in events(native, "toast")] == [
-            {"type": "toast", "text": "An update by Bob did not start and was undone", "level": "error"}]
+            {"type": "toast", "text": "An update by Bob did not work and was undone", "level": "error"}]
         line = ('Kitchen hub: the commit bbbbbbb "Wider clock" by Bob was undone on this hub. '
                 'ImportError: no module named x (hubcore/api.py:3). Fix it before pushing again.')
         assert [m for m, _ in sessions["a1"].sent] == [line] and [m for m, _ in sessions["a2"].sent] == [line]
@@ -1296,6 +1387,20 @@ def test_an_undone_commit_is_toasted_and_both_agents_are_told_in_the_hub_chat(tm
         await settle()
         assert native2.toasts() == [] and sessions2["a1"].sent == []
         await hub2.shutdown()
+    run(scenario())
+
+
+def test_a_commit_that_needs_a_new_install_is_not_reported_to_the_agents_as_broken(tmp_path, native, stub):
+    async def scenario():
+        hub, clock, sessions = await boot_hub(tmp_path, native)
+        stub.value = {**LIVE, "last_bad": {"sha": D, "message": "Muse Hub 0.17", "author": "Bob", "why": (
+            "needs kernel 3 but this hub has 2: the hub needs a new install of the app")}}
+        hub.tick()
+        await settle()
+        for session in sessions.values():
+            assert session.sent == []                                 # nothing for them to fix
+        assert "needs a new install on this tablet" in native.toasts()[-1]
+        await hub.shutdown()
     run(scenario())
 
 

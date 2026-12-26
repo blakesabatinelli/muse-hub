@@ -40,13 +40,20 @@ def parse_rtp(data: bytes) -> RtpPacket:
     if len(data) < 12 or data[0] >> 6 != 2:
         raise ValueError("not RTP")
     offset = 12 + 4 * (data[0] & 0x0F)
-    if data[0] & 0x10:
-        offset += 4 + 4 * struct.unpack_from("!H", data, offset + 2)[0]
     end = len(data)
-    if data[0] & 0x20:
-        end -= data[-1]
     if offset > end:
         raise ValueError("bad RTP lengths")
+    if data[0] & 0x10:
+        if offset + 4 > end:
+            raise ValueError("bad RTP extension length")
+        offset += 4 + 4 * struct.unpack_from("!H", data, offset + 2)[0]
+        if offset > end:
+            raise ValueError("bad RTP extension length")
+    if data[0] & 0x20:
+        padding = data[-1]
+        if not 0 < padding <= end - offset:
+            raise ValueError("bad RTP padding length")
+        end -= padding
     seq, timestamp, ssrc = struct.unpack_from("!HII", data, 2)
     return RtpPacket(data[1] & 0x7F, bool(data[1] & 0x80), seq, timestamp, ssrc, data[offset:end])
 
@@ -111,11 +118,19 @@ class H264Depacketizer:
             self._nals.append(payload)
         elif kind == 24:  # STAP-A
             offset = 1
-            while offset + 2 <= len(payload):
+            if offset == len(payload):
+                self._drop()
+                return
+            while offset < len(payload):
+                if offset + 2 > len(payload):
+                    self._drop()
+                    return
                 size = struct.unpack_from("!H", payload, offset)[0]
                 offset += 2
-                if size and offset + size <= len(payload):
-                    self._nals.append(payload[offset : offset + size])
+                if not size or offset + size > len(payload):
+                    self._drop()
+                    return
+                self._nals.append(payload[offset : offset + size])
                 offset += size
         elif kind == 28 and len(payload) >= 2:  # FU-A; the fragment itself may be empty
             start, end = payload[1] & 0x80, payload[1] & 0x40

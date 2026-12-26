@@ -22,12 +22,14 @@ import os
 import sys
 
 from musegadget import __version__, config, doctor, identity, tls
-from musegadget.pair import SETUP_WINDOW_S, PairOutcome, SetupWindow, pair
+from musegadget.pair import SETUP_WINDOW_S, BluetoothUnavailable, PairOutcome, SetupWindow, pair
 
 log = logging.getLogger("musegadget")
 
 # EX_CONFIG: the trust store needs fixing first, so the systemd unit doesn't restart on it.
 EXIT_TRUST_STORE = 78
+# Seconds a call started by a wake word waits for the caller to speak.
+WAKE_SPEECH_TIMEOUT = 5.0
 
 
 def _setup_open(window: SetupWindow) -> None:
@@ -40,7 +42,11 @@ def _setup_open(window: SetupWindow) -> None:
 
 
 def cmd_pair(args: argparse.Namespace) -> int:
-    result = pair(on_open=_setup_open, force=args.force, timeout_s=args.timeout)
+    try:
+        result = pair(on_open=_setup_open, force=args.force, timeout_s=args.timeout)
+    except BluetoothUnavailable as exc:
+        print(exc, file=sys.stderr)
+        return 1
     if result.outcome is PairOutcome.PAIRED:
         print("Paired.")
         return 0
@@ -188,15 +194,25 @@ def cmd_send_user_msg(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mic_threshold(value: str) -> int:
+    try:
+        threshold = int(value)
+    except ValueError:
+        threshold = -1
+    if not 0 <= threshold <= 32767:
+        raise argparse.ArgumentTypeError("must be an integer from 0 to 32767")
+    return threshold
+
+
 def cmd_voice_call(args: argparse.Namespace) -> int:
     import asyncio
     import signal
 
-    from musegadget import muse_api
+    from musegadget import muse_api, server_hosts
     from musegadget.link_client import DeviceDescription, LinkSession
-    from musegadget.service import DEFAULT_NOISE_HOST
     from musegadget.voice_audio import LiveAudio, WavAudio
-    from musegadget.voice_call import VoiceCall
+    from musegadget.voice_call import TRANSPORT_READY_TIMEOUT_S, VoiceCall
+    from musegadget.wakeword_input import WakeWordBacklogError
 
     tls.client_context()
     # With video on standard output, everything this command prints goes to stderr.
@@ -207,63 +223,150 @@ def cmd_voice_call(args: argparse.Namespace) -> int:
     if not args.live and not (args.in_wav and args.out_wav):
         print("WAV mode requires --in-wav and --out-wav.", file=sys.stderr)
         return 2
-    pairing = config.load_json(config.PAIRING_FILE)
+    if args.mic_stats and (args.video_out or args.video_player):
+        print("--mic-stats is only available for voice-only calls.", file=sys.stderr)
+        return 2
+    if ((args.wake_model or args.wake_sensitivity != "default" or args.wake_timeout)
+            and not args.wake_word):
+        print("Wake-word options require --wake-word.", file=sys.stderr)
+        return 2
+    state, pairing = config.pairing_state()
+    if state == config.REJECTED:
+        print("The Muse removed this device; run `musegadget pair` to set it up again.", file=sys.stderr)
+        return 1
+    if state == config.UNCLEAR:
+        print("Couldn't read the pairing or whether the Muse removed this device; try again.", file=sys.stderr)
+        return 1
     if not pairing or not pairing.get("access_token"):
         print("Not paired; run `musegadget pair` first.", file=sys.stderr)
         return 1
     ident = identity.load_or_create()
+    if ident.paired is None:
+        # Its tokens are another id's (identity.py): never used under this one.
+        print(f"{config.NO_NODE_ID} Run `musegadget pair --force` to pair again.", file=sys.stderr)
+        return 1
     # WebSocket debug logs include the Authorization header. Never enable them
     # for a credentialed call, even when the CLI was invoked with -v.
     logging.getLogger("websockets").setLevel(logging.WARNING)
 
-    async def run(audio):
-        vms, status = await asyncio.to_thread(
-            muse_api.fetch_vms_with_status, pairing["access_token"],
-            muse_api.api_root(pairing.get("api_url_v2", "")),
-        )
+    async def invoke(audio, source):
+        current_state, current_pairing = config.pairing_state()
+        if (current_state not in (config.VALID, config.INVALID) or not current_pairing
+                or not current_pairing.get("access_token")):
+            raise ConnectionError("paired device credentials are no longer available")
+        # This call's pairing names the id its tokens are for (a pair --force
+        # meanwhile may have replaced the one this command started with).
+        node_id = ident.paired_node_id(current_pairing)
+        if node_id is None:
+            raise ConnectionError(config.NO_NODE_ID)
+        # The whole lookup within its limit, not just each socket operation:
+        # wake word capture is queued for exactly the start's stage limits.
+        vms, status = await asyncio.wait_for(asyncio.to_thread(
+            muse_api.fetch_vms_with_status, current_pairing["access_token"],
+            muse_api.api_root(current_pairing.get("api_url_v2", "")),
+        ), muse_api.FETCH_TIMEOUT_S)
         if status != 200:
             raise ConnectionError("VM lookup failed; refresh the paired device credentials")
-        matches = [vm for vm in vms if vm["vm_id"] == args.vm_id]
+        # By the id a session names it with (muse_api.vm_session_id(): its vm_id, else its URL's first label).
+        matches = [vm for vm in vms if muse_api.vm_session_id(vm) == args.vm_id]
         if len(matches) != 1:
             raise ValueError("--vm-id must exactly match one leased VM")
         vm = matches[0]
+        owner = config.pairing_owner(current_pairing)
         session = LinkSession(
-            noise_host=pairing.get("noise_host") or DEFAULT_NOISE_HOST,
-            vm_id=vm["vm_id"], vm_auth_token=vm["vm_auth_token"], app_id=args.app_id,
+            noise_host=server_hosts.noise_host(current_pairing.get("noise_host")),
+            vm_id=muse_api.vm_session_id(vm), vm_auth_token=vm["vm_auth_token"], app_id=args.app_id,
             register_device=False,
-            device=DeviceDescription(ident.node_id, "Muse voice", __version__, {}),
+            device=DeviceDescription(node_id, "Muse voice", __version__, {}),
             run_command=lambda *unused: {"ok": False, "error": "unsupported command"},
+            # This call's audio goes only while its pairing is the saved one: an unpair or a new pairing meanwhile
+            # ends it, with nothing more sent to the old owner's Muse.
+            owner_guard=lambda: config.pairing_is(owner),
         )
         stop = asyncio.Event()
         connection = asyncio.create_task(session.run(stop))
+        try:
+            await session.wait_transport_ready(TRANSPORT_READY_TIMEOUT_S)
+            options = dict(device_id=node_id, thread_id=args.thread_id,
+                           half_duplex=not args.full_duplex, mic_threshold=args.mic_threshold,
+                           idle_timeout=args.idle_timeout, overall_timeout=args.overall_timeout)
+            if video is None:
+                if detector is not None:
+                    # A false wake opens a call too: one that hears no speech
+                    # after the wake word's pre-roll ends. (Video calls keep
+                    # their idle timer.)
+                    options["speech_timeout"] = WAKE_SPEECH_TIMEOUT
+                    options["speech_after_bytes"] = getattr(source, "preroll_bytes", 0)
+                call = VoiceCall(session, collect_mic_stats=args.mic_stats, **options)
+            else:
+                from musegadget.video_call import VideoCall
+
+                call = VideoCall(session, video_output=video, **options)
+            calls[:] = [call]  # only the current call; earlier ones are released
+            try:
+                return await call.run(source, audio, realtime_input=args.live)
+            except WakeWordBacklogError:
+                # The call failed closed (its audio is never truncated). Live
+                # mode listens again only if the call really ended: a failed
+                # end-call stops the command, and so does a Ctrl-C that came
+                # in while the call was cleaning up.
+                if call.cleanup_cancelled:
+                    raise asyncio.CancelledError from None
+                if not args.live or call.cleanup_error is not None:
+                    raise
+                return "capture_backlog"
+            finally:
+                if args.mic_stats:
+                    stats = call.mic_stats
+                    print(f"Mic: {stats.sent_seconds:.3f} s sent, "
+                          f"{stats.muted_seconds:.3f} s muted by threshold ({stats.muted_fraction:.1%}), "
+                          f"{stats.below_threshold_frames} frame(s) below threshold.", file=report)
+        finally:
+            stop.set()
+            try:
+                await asyncio.wait_for(connection, 3)
+            except asyncio.CancelledError:
+                # Ctrl-C during teardown still stops the command; live
+                # wake-word mode must not go back to listening.
+                connection.cancel()
+                await asyncio.gather(connection, return_exceptions=True)
+                raise
+            except Exception:
+                connection.cancel()
+                await asyncio.gather(connection, return_exceptions=True)
+
+    async def run(audio):
         current = asyncio.current_task()
         loop = asyncio.get_running_loop()
         for signum in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(signum, current.cancel)
         try:
-            await session.wait_transport_ready(35)
-            options = dict(device_id=ident.node_id, thread_id=args.thread_id,
-                           half_duplex=not args.full_duplex, mic_threshold=args.mic_threshold,
-                           idle_timeout=args.idle_timeout, overall_timeout=args.overall_timeout)
-            if video is None:
-                call = VoiceCall(session, **options)
-            else:
-                from musegadget.video_call import VideoCall
+            if detector is None:
+                return await invoke(audio, audio.frames())
+            from musegadget.wakeword_input import WakeWordInput
 
-                call = VideoCall(session, video_output=video, **options)
-            calls.append(call)
-            return await call.run(audio.frames(), audio, realtime_input=args.live)
+            while True:
+                listener = WakeWordInput(audio.frames(), detector, realtime=args.live)
+                try:
+                    print("Listening locally for Hey Muse (Ctrl-C to stop).", file=report)
+                    wait = listener.wait()
+                    detected = (await asyncio.wait_for(wait, args.wake_timeout)
+                                if args.wake_timeout else await wait)
+                    if not detected:
+                        return "no_wake_word"
+                    print("Hey Muse detected; starting voice call.", file=report)
+                    reason = await invoke(audio, listener)
+                finally:
+                    await listener.aclose()
+                if not args.live:
+                    return reason
+                print(f"Voice call ended: {reason}; returning to wake-word listening.", file=report)
         finally:
-            stop.set()
-            try:
-                await asyncio.wait_for(connection, 3)
-            except (Exception, asyncio.CancelledError):
-                connection.cancel()
-                await asyncio.gather(connection, return_exceptions=True)
             for signum in (signal.SIGINT, signal.SIGTERM):
                 loop.remove_signal_handler(signum)
 
     audio = None
+    detector = None
     calls = []
     try:
         video = _video_output(args)
@@ -271,6 +374,20 @@ def cmd_voice_call(args: argparse.Namespace) -> int:
         print(f"Video output failed: {exc}", file=sys.stderr)
         return 2
     try:
+        if args.wake_word:
+            from musegadget.wakeword import WakeWordDetector, WakeWordUnavailableError
+
+            try:
+                detector = WakeWordDetector(model_path=args.wake_model, sensitivity=args.wake_sensitivity)
+            except WakeWordUnavailableError as exc:
+                print(f"Wake word unavailable: {exc}", file=sys.stderr)
+                return 1
+            guard = ("" if video else f", and a call that hears no speech in its first "
+                     f"{WAKE_SPEECH_TIMEOUT:g} s ends")
+            print("Wake word on. Measured on synthetic voices, it wakes falsely about 0.3 to "
+                  "1.4 times an hour (low to high sensitivity); real voices haven't been "
+                  f"measured. Each wake starts a call that sends audio to Muse{guard}.",
+                  file=sys.stderr)
         audio = LiveAudio() if args.live else WavAudio(args.in_wav, args.out_wav)
         reason = asyncio.run(run(audio))
         print(f"{'Video' if video else 'Voice'} call ended: {reason}.", file=report)
@@ -284,6 +401,11 @@ def cmd_voice_call(args: argparse.Namespace) -> int:
         print(f"{'Video' if video else 'Voice'} call failed ({type(exc).__name__}).", file=sys.stderr)
         return 1
     finally:
+        if detector is not None:
+            try:
+                detector.close()
+            except Exception:
+                log.warning("could not close wake-word detector")
         if audio is not None:
             try:
                 audio.close()
@@ -295,7 +417,7 @@ def cmd_voice_call(args: argparse.Namespace) -> int:
             except Exception:
                 log.warning("could not close call video output")
             if calls:  # after closing, so the outputs' last drops are counted
-                print(_video_report(calls[0].summary(), video), file=report)
+                print(_video_report(calls[-1].summary(), video), file=report)
 
 
 def _video_report(stats: dict, video) -> str:
@@ -355,28 +477,40 @@ def _video_output(args: argparse.Namespace):
 
 def cmd_info(args: argparse.Namespace) -> int:
     ident = identity.load_or_create()
-    pairing = config.load_json(config.PAIRING_FILE)
+    state, pairing = config.pairing_state()
     try:
-        sdk_token = config.sdk_token_hint(config.sdk_token())
+        token = config.sdk_token()
+        sdk_token, hint = config.sdk_token_fingerprint(token), config.sdk_token_hint(token)
     except ValueError:
-        sdk_token = "not valid"
+        sdk_token = hint = "not valid"
     paired_with = (pairing or {}).get("sdk_token_hint")
+    problem = None if pairing is None else config.pairing_problem(pairing)
     print(f"version:   {__version__}")
-    print(f"node id:   {ident.node_id}")
+    print(f"node id:   {ident.node_id}{'' if state == config.VALID else ' (when paired)'}")
     print(f"BLE name:  {ident.ble_name}")
     print(f"SDK token: {sdk_token}")
-    if pairing is None:
-        print("paired:    no")
-    elif paired_with is not None and paired_with != sdk_token:
-        print(f"paired:    yes, with SDK token {paired_with}; run `musegadget pair --force` to use this one")
+    if state == config.REJECTED:
+        print("paired:    no. The Muse removed this device; run `musegadget pair` to set it up again.")
+    elif state == config.UNCLEAR:
+        print("paired:    can't tell; the pairing or its removal mark can't be read")
+    elif pairing is None:
+        if config.held_pairing() is not None:
+            print("paired:    no. The Muse refused the device token after a token rotation was cut short; "
+                  "run `musegadget pair` to set up again.")
+        else:
+            print("paired:    no")
+    elif problem is not None:
+        print(f"paired:    no. {problem} Run `musegadget pair --force` to pair again.")
+    elif paired_with is not None and paired_with != hint:
+        print("paired:    yes, with another SDK token; run `musegadget pair --force` to use this one")
     else:
         print("paired:    yes")
     return 0
 
 
 def cmd_unpair(args: argparse.Namespace) -> int:
-    config.delete_json(config.PAIRING_FILE)
-    print("Pairing removed. The device identity is kept.")
+    config.forget_owner()
+    print("Pairing and the owner's data removed. The device identity is kept.")
     return 0
 
 
@@ -432,12 +566,22 @@ def main(argv: list[str] | None = None) -> int:
     voice.add_argument("--out-wav", help="write played reply audio to this WAV")
     voice.add_argument("--live", action="store_true", help="use microphone and speaker (requires [voice])")
     voice.add_argument("--full-duplex", action="store_true", help="disable speaker mic gating; use headphones")
-    voice.add_argument("--mic-threshold", type=int, default=0,
+    voice.add_argument("--mic-threshold", type=_mic_threshold, default=0,
                        help="optional RMS mic gate, 0 disables it (range 0–32767)")
+    voice.add_argument("--mic-stats", action="store_true",
+                       help="report how much input --mic-threshold muted after each voice-only call")
     voice.add_argument("--idle-timeout", type=positive_seconds, default=45,
                        help="hang up after this many inactive seconds (default: %(default)s)")
     voice.add_argument("--overall-timeout", type=positive_seconds, default=300,
                        help="maximum call seconds (default: %(default)s)")
+    voice.add_argument("--wake-word", action=argparse.BooleanOptionalAction, default=False,
+                       help="listen locally for Hey Muse before a call; off by default")
+    voice.add_argument("--wake-model", help="alternative wake-word model with the bundled model's contract")
+    voice.add_argument("--wake-sensitivity", choices=("low", "default", "high"), default="default",
+                       help="wake-word sensitivity: low (fewest false wakes), default or high "
+                            "(easiest to trigger); default: %(default)s")
+    voice.add_argument("--wake-timeout", type=positive_seconds,
+                       help="optional maximum seconds waiting for a wake word")
     voice.add_argument("--thread-id", help="target thread, otherwise the primary thread")
     voice.add_argument("--video-out", metavar="FILE",
                        help="make a video call and write Muse's video as H.264 to FILE (- for standard output)")

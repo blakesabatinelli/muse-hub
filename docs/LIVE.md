@@ -22,7 +22,7 @@ assistants, you would trust with the tablet and its tokens.
 | Path | What it is | How a change lands |
 |---|---|---|
 | `app/src/main/assets/ui/` | The screens: `index.html`, `style.css`, `app.js` | The page reloads. Nothing else is interrupted. |
-| `app/src/main/python/hubcore/` | The hub's logic: commands, state, calls, music, house | The app restarts, once no conversation is running. |
+| `app/src/main/python/hubcore/` | The hub's logic: commands, state, calls, timers, music, house | The app restarts, once no conversation is running and no timer is ringing or about to. Timers, cards and open views come back. |
 
 Everything else is the kernel and changes only when a person runs
 `./build.sh --install` on a computer: the Kotlin under `app/src/main/java`,
@@ -42,18 +42,24 @@ A commit is refused, and never run, when:
 If your change needs something the installed app does not have (a new native
 method, a new permission), raise `NEEDS_KERNEL` in `hubcore/__init__.py` above
 the hub's `hubboot.KERNEL`. The hubs then wait for an install instead of
-running code that would fail.
+running code that would fail: they keep what they have, and say on screen that a
+newer version needs a new install. 0.16 did this (kernel 2).
 
 ## When a commit breaks the hub
 
 The hub undoes it by itself and goes back to the last good code:
 
 - it raised an error while starting,
-- it crashed the app (three launches without getting healthy),
-- or it started but the screen never loaded within a minute.
+- it crashed the app (three launches without getting well),
+- or it started, and a minute later it is still not well: the screen has not
+  drawn itself, the once-a-second loop that runs timers and everything else has
+  stopped, or a step of that loop keeps throwing errors.
+
+The last one catches the quiet mistakes, such as a typo that loads a blank page or
+kills the loop on its first round.
 
 You are told in the hub chat: the commit, and one or two lines of why (the
-error type, its message and `hubcore/file.py:line`). That commit is never
+error type, its message and `hubcore/file.py:line`, or what was not well). That commit is never
 fetched again. Push a new commit that fixes it; do not force-push the same
 one back.
 
@@ -69,6 +75,9 @@ Factory version). Take that as a "no".
   Gadget SDK for the integration fakes), `node tests/ui/ui.test.js` for the
   screens (needs Playwright). See [DEVELOPING.md](DEVELOPING.md) for the full
   list. They are the only review there is unless you add one.
+- What must outlive a restart goes through `hubcore/keep.py`, as timers and cards
+  do. Work in the once-a-second loop goes in a step of its own (`Hub.tick`), so
+  that an error in it does not take the timers with it.
 - Keep commits small and say what changed for the people at the hub in the first
   line of the message: it is shown on the tablet ("Hub updated: ...").
 - `hub.update.now` makes the hubs check at once instead of within a minute.

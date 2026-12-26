@@ -90,7 +90,7 @@ def test_permissions_and_wake_sensitivity_are_validated():
     cleaned = settings.clean({})
     assert cleaned["wake_sensitivity"] == 3
     assert cleaned["agents"][0]["permissions"] == {
-        "screen": True, "views": True, "settings": True, "handoff": True, "design": True, "music": True,
+        "screen": True, "views": True, "announce": True, "settings": True, "handoff": True, "design": True, "music": True,
         "house": True, "camera": False, "speak_first": "ask"}
     assert cleaned["agents"][0]["permissions"] is not cleaned["agents"][1]["permissions"]
     odd = settings.clean({"wake_sensitivity": 9, "agents": [
@@ -98,7 +98,7 @@ def test_permissions_and_wake_sensitivity_are_validated():
         {"id": "a2", "permissions": {"speak_first": "open", "handoff": False}}]})
     assert odd["wake_sensitivity"] == 3                                   # out of range: the default
     assert odd["agents"][0]["permissions"] == {
-        "screen": False, "views": True, "settings": True, "handoff": True, "design": True, "music": True,
+        "screen": False, "views": True, "announce": True, "settings": True, "handoff": True, "design": True, "music": True,
         "house": True, "camera": False, "speak_first": "ask"}
     assert odd["agents"][1]["permissions"]["speak_first"] == "open" and not odd["agents"][1]["permissions"]["handoff"]
     assert settings.clean({"wake_sensitivity": 1})["wake_sensitivity"] == 1
@@ -139,3 +139,33 @@ def test_a_location_is_a_place_with_coordinates_a_place_still_to_be_found_or_not
     for bad in ({"name": "", "lat": None, "lon": None}, {"lat": 40.5}, {"name": "X", "lat": 999, "lon": 0},
                 {"name": "X", "lat": "north", "lon": 0}, "Ridgeview", 5, None):
         assert settings.clean({"location": bad})["location"] == unset, bad
+
+
+def test_saving_the_sheet_writes_only_what_the_person_changed():
+    import copy
+    base = settings.clean({"theme": "light", "voice_gain": 70})          # what the sheet showed when it opened
+    now = copy.deepcopy(base)
+    now["theme"], now["voice_gain"] = "dark", 45                         # an assistant changed these meanwhile
+    now["agents"][1]["calendar"] = False
+    now["news_feeds"].append({"url": "https://new.example/rss", "category": "Tech"})
+    edited = copy.deepcopy(base)
+    edited["voice_gain"] = 90                                            # the person moved this one too
+    edited["night"]["start"] = "21:00"
+    edited["agents"][0]["permissions"]["camera"] = True
+    edited["agents"][1]["name"] = "Sous chef"
+    merged = settings.changed_only(base, edited, now)
+    assert merged["theme"] == "dark"                                     # not touched on the sheet: stays
+    assert merged["voice_gain"] == 90                                    # touched: the person wins
+    assert merged["night"] == {"start": "21:00", "end": "06:00"}
+    assert merged["agents"][0]["permissions"]["camera"] is True
+    assert (merged["agents"][1]["name"], merged["agents"][1]["calendar"]) == ("Sous chef", False)
+    assert merged["news_feeds"] == now["news_feeds"]
+    assert settings.clean(merged) == merged
+    # A list somebody edited is theirs as a whole, and a key the sheet does not know is left alone.
+    edited["news_feeds"] = [{"url": "https://only.example/rss", "category": "General"}]
+    del edited["timezone"]
+    now["timezone"] = "Europe/London"
+    merged = settings.changed_only(base, edited, now)
+    assert [feed["url"] for feed in merged["news_feeds"]] == ["https://only.example/rss"]
+    assert merged["timezone"] == "Europe/London"
+    assert settings.changed_only(base, copy.deepcopy(base), now) == now  # nothing changed: nothing written

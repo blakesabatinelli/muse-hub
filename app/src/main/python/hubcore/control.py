@@ -29,7 +29,7 @@ from hubcore import design as design_rules, feeds, frameworks, settings as setti
 
 log = logging.getLogger(__name__)
 
-PAGES = ("home", "calendar", "cards", "news", "weather", "music", "view")
+PAGES = ("home", "calendar", "cards", "news", "weather", "music", "house", "view")
 UI_PAGES = PAGES + ("settings",)
 SCREEN_PER_MINUTE = 6           # screen changes one agent may make
 HEADLINES = 12                  # how many headlines an agent is told about
@@ -43,6 +43,8 @@ PROMPT_OPEN_S = 5
 PROMPT_EVERY_S = 600            # one request to talk per agent per ten minutes
 HANDOFFS_PER_HOUR = 6
 HANDOFF_MINUTES = 24 * 60
+ANNOUNCE_LIMIT = (3, 600)       # one agent may speak up this often: times, seconds
+ANNOUNCE_MINUTES = 120          # how long the card of an announcement stays
 NOTE_QUIET_S = 4                # send once taps have stopped for this long
 NOTE_MAX_WAIT_S = 15            # or this long after the first one
 NOTE_KEEP_S = 6 * 3600
@@ -71,6 +73,7 @@ DESIGN_REVERTS = 3              # this many reverts by people at the hub in a da
 _HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 SWITCHES = {"screen": "Change what is on screen", "views": "Show its own views and Home tiles",
+            "announce": "Speak up with announcements",
             "settings": "Change hub settings", "handoff": "Leave cards for the other assistant",
             "design": "Redesign the hub's look and layout",
             "music": "Play and control music",
@@ -273,6 +276,39 @@ class AgentControl:
                         + "\nUse hub commands if something on the screen should change. No chat reply is needed.")
                 self._spawn(self._send_chat(agent, session, text))
 
+    # -- Announcements ------------------------------------------------------------
+
+    def announce(self, agent_id: str, text: str) -> dict:
+        """Say something in the room. It is always a card too, and in quiet hours only that."""
+        def run() -> dict:
+            self._permit(agent_id, "announce")
+            quiet = self._is_night()
+            if not quiet and not self._rate(("announce", agent_id), *ANNOUNCE_LIMIT):
+                raise Refused("You have spoken up enough for the next few minutes. Put it on a card with "
+                              "hub.card.show instead.")
+            self._add_feed(agent_id, "announce", self._name(agent_id), text, ANNOUNCE_MINUTES)
+            if quiet:
+                night = self.settings["night"]
+                return {"announced": False, "on_screen": True,
+                        "note": f"These are the hub's quiet hours ({night['start']} to {night['end']}), so it was "
+                                "not spoken. It is on the screen as a card."}
+            if self.call:
+                return {"announced": False, "on_screen": True,
+                        "note": "Somebody is in a conversation, so it was not spoken. It is on the screen as a card."}
+            self.native.chime("timer")
+            self.native.say(text)
+            if not self._can_say():
+                return {"announced": False, "on_screen": True,
+                        "note": "This tablet has no voice of its own, so the hub chimed and shows it as a card."}
+            return {"announced": True, "on_screen": True}
+        return self._ask(run)
+
+    def _can_say(self) -> bool:
+        try:
+            return bool(self.native.canSay())
+        except Exception:
+            return True
+
     # -- The screen ---------------------------------------------------------------
 
     def _navigate(self, page: str, view_of: str | None, by: str) -> None:
@@ -315,6 +351,8 @@ class AgentControl:
                 raise ValueError("page must be one of: " + ", ".join(list(PAGES) + titles))
             if page == "view" and agent_id not in self.views:
                 raise ValueError("you have no view open; call hub.view.show first")
+            if page == "house" and not self._house_listed():
+                raise ValueError("the House page is empty; list what your Home Link reaches with hub.house.set first")
             self._spend_screen(agent_id)
             self._close_article()
             self._navigate(page, agent_id if page == "view" else None, agent_id)
@@ -479,12 +517,12 @@ class AgentControl:
             step = block["items"][index]
             if not step["timer_minutes"]:
                 return
-            if len(self.timers) >= self._max_timers:
-                self._toast(f"The hub already has {self._max_timers} timers.", "error")
+            try:
+                self._add_timer(owner, step["text"].splitlines()[0][:40], step["timer_minutes"])
+            except ValueError as exc:
+                text = str(exc)
+                self._toast(text[:1].upper() + text[1:] + ".", "error")
                 return
-            self.timers.append({"id": uuid.uuid4().hex[:10], "label": step["text"].splitlines()[0][:40],
-                                "agent": owner, "ends": self._now_ms() + int(step["timer_minutes"] * 60_000)})
-            self.timers.sort(key=lambda timer: timer["ends"])
         else:
             return
         self._changed()
@@ -956,6 +994,11 @@ class AgentControl:
             return {"removed": removed}
         return self._ask(run)
 
+    def _house_listed(self) -> bool:
+        """Whether the House page has anything on it; the screen shows the page only then."""
+        return any(self._agent_spec(agent.id)["permissions"]["house"] and (agent.house_devices or agent.house_scenes)
+                   for agent in self.agents.values())
+
     def _house_snapshot(self) -> dict:
         shown: dict[tuple, dict] = {}            # (room, name) -> agent id -> its devices there
         scenes, listed = [], []
@@ -1355,8 +1398,13 @@ class AgentControl:
             self._live_told = last["sha"]
             self._live_notes_save()
             author = str(last.get("author") or "someone")
-            self._toast(f"An update by {author} did not start and was undone", "error")
             why = str(last.get("why") or "No reason was recorded").rstrip(". ")
+            if why.startswith("needs kernel"):
+                # Nothing is wrong with the commit and there is nothing for an agent to fix: this
+                # tablet carries on with what it has until somebody installs the app again.
+                self._toast("There is a newer version of the hub. It needs a new install on this tablet.")
+                return
+            self._toast(f"An update by {author} did not work and was undone", "error")
             self._live_tell = {
                 "text": (f'Kitchen hub: the commit {last["sha"][:7]} "{last.get("message", "")}" by {author} '
                          f"was undone on this hub. {why}. Fix it before pushing again."),
@@ -1415,23 +1463,27 @@ class AgentControl:
 
     # -- Housekeeping -------------------------------------------------------------
 
-    def _control_tick(self) -> None:
+    def _control_steps(self) -> tuple:
+        """This part's share of the once-a-second loop, each step on its own (see ``Hub.tick``)."""
+        return (("live updates", self._live_step), ("views", self._views_tick), ("requests to talk", self._prompt_tick),
+                ("tiles", self._tiles_tick), ("house", self._house_tick), ("notes", self._notes_tick))
+
+    def _live_step(self) -> None:
         self._live_poll()
         self._live_tell_tick()
+
+    def _views_tick(self) -> None:
         stamp = self._now_ms()
         expired = [agent_id for agent_id, view in self.views.items() if view["expires"] <= stamp]
         for agent_id in expired:
             del self.views[agent_id]
         if expired:
             self._changed()
-        self._prompt_tick()
-        self._tiles_tick()
-        self._house_tick()
-        self._notes_tick()
 
     def _forget_control(self, agent) -> None:
         """A pairing ended or changed: nothing of the old account stays on screen."""
         self.views.pop(agent.id, None)
+        self.feed = [item for item in self.feed if item["agent"] != agent.id and item.get("from") != agent.id]
         agent.tiles, agent.notes = {}, {}
         config.delete_json(TILES_FILE, agent.directory)
         self._drop_house(agent)

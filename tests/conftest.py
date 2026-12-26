@@ -54,6 +54,8 @@ class FakeNative:
     def wakePhrases(self, raw): self.calls.append(("wakePhrases", raw))
     def chime(self, name): self.calls.append(("chime", name))
     def say(self, text): self.calls.append(("say", text))
+    voice = True                                                # the tablet has a speech engine for announcements
+    def canSay(self): return self.voice
     def bleOpen(self, name): self.calls.append(("bleOpen", name))
     def bleClose(self): self.calls.append(("bleClose",))
     def bleMtu(self): return 185
@@ -81,6 +83,8 @@ class FakeNative:
     def cameraProblem(self): return self.camera_problem
     ambient = 0
     def ambientLevel(self): return self.ambient
+    name_ms = 290                                               # how much of a question's start may be the name
+    def nameMs(self): return self.name_ms
     def wakeSensitivity(self, level): self.calls.append(("wakeSensitivity", level))
     def liveReloadUi(self, root): self.calls.append(("liveReloadUi", root))
     def liveRestart(self): self.calls.append(("liveRestart",))

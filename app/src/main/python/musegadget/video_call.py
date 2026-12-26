@@ -37,18 +37,21 @@ import time
 import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from numbers import Integral
 
 from musegadget.noise import Header
 from musegadget.rtc.join import ENDPOINT_TYPES, build_join, parse_join_response
 from musegadget.rtc.media import MediaSession
 from musegadget.rtc.opus import ensure_available as ensure_opus
 from musegadget.voice_audio import Pcm48To24, _upsample24_to_48
-from musegadget.voice_call import (FRAME_BYTES, MAX_PLAYBACK_BYTES, SAMPLE_RATE, SETTLE_SECONDS, pcm_rms,
-                                   positive_seconds)
+from musegadget.voice_call import (CATCH_UP_RATE, FRAME_BYTES, MAX_PLAYBACK_BYTES, READY_TIMEOUT_S,
+                                   SAMPLE_RATE, SETTLE_SECONDS, input_latency, output_latency,
+                                   pcm_rms, positive_seconds)
 
 log = logging.getLogger(__name__)
 FRAME_48K_BYTES = 1920  # 20 ms of mono 48 kHz PCM16
 FRAME_SECONDS = 0.02
+WATCH_SECONDS = 0.1  # how often the watchdog looks
 ECHO_TAIL_SECONDS = 0.3
 # Muse's audio carries low-level noise between replies; only louder audio is activity.
 REPLY_ACTIVITY_RMS = 300
@@ -56,6 +59,9 @@ REPLY_ACTIVITY_RMS = 300
 
 class CallRejected(ConnectionError):
     pass
+
+
+PAIRING_GONE = "this call's pairing is gone; nothing more is sent on it"
 
 
 # Microphone RMS that counts as speech for the idle timer, as in voice calls.
@@ -74,7 +80,7 @@ def _result(reply: dict, what: str, *, acknowledged: bool = False) -> dict:
 class VideoCall:
     def __init__(self, session, *, device_id: str, video_output, thread_id: str | None = None,
                  half_duplex: bool = True, mic_threshold: int = 0, idle_timeout: float = 45,
-                 overall_timeout: float = 300, ready_timeout: float = 35,
+                 overall_timeout: float = 300, ready_timeout: float = READY_TIMEOUT_S,
                  cleanup_timeout: float = 10, media_timeout: float = 10) -> None:
         if not 0 <= mic_threshold <= 32767:
             raise ValueError("mic threshold must be between 0 and 32767")
@@ -89,6 +95,8 @@ class VideoCall:
         self.call_id = str(uuid.uuid4())
         self.started_at = datetime.now(timezone.utc)
         self.reason = ""
+        self.cleanup_error: Exception | None = None
+        self.cleanup_cancelled = False
         self.end_call_acknowledged = False
         self.media: MediaSession | None = None
         self.video_frames = 0
@@ -147,9 +155,11 @@ class VideoCall:
                     cancelled = True
                 except Exception:
                     break
+            self.cleanup_cancelled = cancelled
             try:
                 cleanup.result()
             except Exception as exc:
+                self.cleanup_error = exc
                 if error is None and not cancelled:
                     raise
                 log.warning("video call cleanup failed (%s)", type(exc).__name__)
@@ -166,8 +176,9 @@ class VideoCall:
             raise CallRejected("the VM returned an invalid media endpoint")
         offer = build_join(thread_id=self.thread_id, edge_host=host, edge_port=port,
                            vip_type=ENDPOINT_TYPES[vip], video=True)
+        # No device class, as in voice calls (#344).
         body = {"payload_b64": base64.b64encode(offer.payload).decode(), "call_id": self.call_id,
-                "call_media_type": "video", "device": "mcu-wearable", "device_id": self.device_id,
+                "call_media_type": "video", "device_id": self.device_id,
                 "proactive_greeting_enabled": False,
                 "enable_media_to_cosmos": bool(endpoint.get("enable_media_to_cosmos"))}
         if self.thread_id:
@@ -210,8 +221,11 @@ class VideoCall:
             pcm, audible = self._playback.popleft()
             self._playback_bytes -= len(pcm)
             duration = len(pcm) / (SAMPLE_RATE * 2)
+            # An output that queues returns the bytes it holds, this frame last (LiveAudio): it plays
+            # the frame once those have played. One that plays at once returns None.
+            queued = None
             try:
-                self._output.write(pcm)
+                queued = self._output.write(pcm)
             except OSError as exc:
                 # A live speaker can hiccup; a file that can't be written ends the call.
                 if not self._live:
@@ -219,8 +233,14 @@ class VideoCall:
                 if not self._write_failed:
                     log.warning("could not play call audio (%s)", type(exc).__name__)
                 self._write_failed = True
+            reported = isinstance(queued, Integral) and not isinstance(queued, bool)
+            held = max(0, int(queued)) / (SAMPLE_RATE * 2) if reported else duration
             if audible:
-                self._playing_until = time.monotonic() + duration + SETTLE_SECONDS
+                # The speaker plays it after what its device still buffers (its output_latency). A
+                # refused write (a full queue) says nothing of what it already holds: that still plays.
+                self._playing_until = max(self._playing_until,
+                                          time.monotonic() + held + output_latency(self._output)
+                                          + SETTLE_SECONDS)
                 self._activity = time.monotonic()
             deadline = max(deadline + duration, time.monotonic() - 0.2)
             await asyncio.sleep(max(0.0, deadline - time.monotonic()))
@@ -246,7 +266,10 @@ class VideoCall:
             asyncio.get_running_loop().call_later(1.0, self.media.request_keyframe)
 
     def _gated(self) -> bool:
-        return self.half_duplex and time.monotonic() < self._playing_until + ECHO_TAIL_SECONDS
+        # Capture reaches the call its input_latency after the microphone heard it: the speaker's
+        # echo keeps arriving that much longer.
+        return self.half_duplex and time.monotonic() < (self._playing_until + ECHO_TAIL_SECONDS
+                                                        + input_latency(getattr(self, "_output", None)))
 
     def _upsample(self, pcm: bytes) -> bytes:
         samples = list(struct.unpack(f"<{len(pcm) // 2}h", pcm))
@@ -262,9 +285,20 @@ class VideoCall:
         deadline = time.monotonic()
         last_speech = 0.0
 
+        # A wake word listener hands over queued capture (its pre-roll and
+        # what was heard while the call started): pace that against the
+        # clock, a little faster than real time while frames are queued, as
+        # voice calls do, rather than bursting it out as fast as it comes.
+        queued_source = realtime and hasattr(source, "backlog_bytes")
+
         async def pace(frame: bytes) -> None:
             nonlocal deadline
-            self.media.send_audio(frame)
+            self._send_audio(frame)
+            if queued_source:
+                step = FRAME_SECONDS / CATCH_UP_RATE if source.backlog_bytes > FRAME_BYTES else FRAME_SECONDS
+                deadline = max(deadline + step, time.monotonic() - FRAME_SECONDS)
+                await asyncio.sleep(max(0.0, deadline - time.monotonic()))
+                return
             deadline += FRAME_SECONDS
             if not realtime:
                 await asyncio.sleep(max(0.0, deadline - time.monotonic()))
@@ -292,19 +326,35 @@ class VideoCall:
             while len(pending) >= FRAME_48K_BYTES:
                 await send(bytes(pending[:FRAME_48K_BYTES]))
                 del pending[:FRAME_48K_BYTES]
-            if realtime:
+            if realtime and not queued_source:
                 deadline = time.monotonic()
         if pending:
             await send(bytes(pending).ljust(FRAME_48K_BYTES, b"\0"))
         # Keep a quiet microphone running so Muse can end the turn and reply.
         deadline = time.monotonic()
         while True:
-            self.media.send_audio(silence)
+            self._send_audio(silence)
             deadline += FRAME_SECONDS
             await asyncio.sleep(max(0.0, deadline - time.monotonic()))
 
+    def _owned(self) -> bool:
+        # The session's pairing check (LinkSession.owned(), voice-call's owner_guard). A session with none is always
+        # its pairing's.
+        owned = getattr(self.session, "owned", None)
+        return owned is None or owned()
+
+    def _send_audio(self, frame: bytes) -> None:
+        # Media goes straight to the call's endpoint, not through the session, so it asks the session's pairing check
+        # itself: once that pairing is removed or replaced, no more microphone audio goes, and the call ends.
+        if not self._owned():
+            raise ConnectionError(PAIRING_GONE)
+        self.media.send_audio(frame)
+
     async def _watchdog(self, started: float) -> None:
         while True:
+            if not self._owned():
+                # The input may be waiting for audio: the call ends now, not at its next frame.
+                raise ConnectionError(PAIRING_GONE)
             now = time.monotonic()
             if self.media.lost.is_set() or now - self.media.last_media > self.media_timeout:
                 self.reason = "media_lost"
@@ -315,7 +365,7 @@ class VideoCall:
             if now >= self._playing_until and now - self._activity >= self.idle_timeout:
                 self.reason = "idle_timeout"
                 return
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(WATCH_SECONDS)
 
     async def _cleanup(self) -> None:
         try:

@@ -26,13 +26,13 @@ class Actions:
         return 2
 
     def announce(self, agent, text):
-        self.log.append(("announce", agent, text))
+        self.log.append(("announce", agent, text)); return {"announced": True, "on_screen": True}
 
     def set_timer(self, agent, label, minutes):
         self.log.append(("timer", agent, label, minutes)); return "t1"
 
     def cancel_timers(self, label):
-        return 1
+        self.log.append(("cancel", label)); return {"cancelled": 1, "still_running": []}
 
     def status_for_agent(self, agent):
         return {"timers": []}
@@ -40,7 +40,7 @@ class Actions:
 
 def test_the_hub_registers_only_its_own_commands_under_muse_rules():
     executor = HubExecutor(Actions(), "a1")
-    specs = executor.specs(node_id="homelink-000001", display_name="Kitchen Hub (Bob)", version="0.1.0",
+    specs = executor.specs(node_id="gadget-000001", display_name="Kitchen Hub (Bob)", version="0.1.0",
                            model_id=MODEL_ID, model_name=MODEL_NAME, guide=GUIDE)
     assert set(specs) == set(SPECS)
     assert not any(name.startswith(("system.", "file.", "device.", "link.")) for name in specs)
@@ -50,7 +50,7 @@ def test_the_hub_registers_only_its_own_commands_under_muse_rules():
             for param in spec[group].values():
                 assert param["type"] in sdk_commands.PARAM_TYPES and param["description"]
     device_guide.check(GUIDE)
-    device = DeviceDescription("homelink-000001", "Kitchen Hub (Bob)", "0.1.0", specs, MODEL_ID, MODEL_NAME, GUIDE)
+    device = DeviceDescription("gadget-000001", "Kitchen Hub (Bob)", "0.1.0", specs, MODEL_ID, MODEL_NAME, GUIDE)
     assert "device.guide" in device.register_params()["commands_v2"]
     assert "system.run" not in device.register_params()["commands_v2"]
 
@@ -63,9 +63,10 @@ def test_commands_validate_and_reach_the_hub():
     assert actions.log[-1] == ("card", ("a2", "card", "Dinner plan", "Tacos\nat 6:30", 240))
     assert run("hub.timer.set", {"minutes": 8, "label": "Pasta"})["payload"] == {"timer_id": "t1", "label": "Pasta"}
     assert run("hub.timer.set", {"minutes": 0.5})["payload"]["label"] == "Timer"
-    assert run("hub.announce", {"text": "Dinner is ready"})["ok"]
+    assert run("hub.announce", {"text": "Dinner is ready"})["payload"] == {"announced": True, "on_screen": True}
     assert run("hub.card.clear", {})["payload"] == {"removed": 2}
-    assert run("hub.timer.cancel", {})["payload"] == {"cancelled": 1}
+    assert run("hub.timer.cancel", {})["payload"] == {"cancelled": 1, "still_running": []}
+    assert run("hub.timer.cancel", {"label": " Pasta "})["ok"] and actions.log[-1] == ("cancel", "Pasta")
     assert run("hub.status", None)["payload"] == {"timers": []}
 
 

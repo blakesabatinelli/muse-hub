@@ -38,7 +38,8 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
                   // off: disabled in settings
                   "count": 12, "updated": 1731600000000},     // events held, and when they arrived (0 = never)
      "chat": "dedicated"}              // "dedicated": hub conversations go to the hub's own Muse chat;
-                                       // "pending": not set up yet; "main": Muse refused it, the main chat is used
+                                       // "pending": not set up yet; "main": Muse would not make one when the hub last
+                                       // connected, so the main chat is used until the next connection asks again
 
   ],
   "pairing": null,                    // or {"agent": "a1", "ble_name": "MuseGadgetA1B2C3", "ends": 1731600600000, "step": "open|connected|verifying|failed", "detail": ""}
@@ -69,7 +70,9 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
             "art_id": "a1b2"},        // names the album art last sent in a music_art message; "" = no art
   "prompt": null,                     // or an agent asking to talk; see "An agent starts the conversation"
   // "prompt": {"id": "p1", "agent": "a1", "reason": "Dinner is in 20 minutes. Want me to preheat?", "mode": "ask|open", "ends": 1731600030000},
-  "timers": [{"id": "t1", "label": "Pasta", "ends": 1731600480000, "agent": "a2"}],
+  "timers": [{"id": "t1", "label": "Pasta", "ends": 1731600480000, "agent": "a2", "rang": 0}],
+                                      // soonest first, at most 12. rang: 0 while it runs, then when it began to ring;
+                                      // it stays in the list until it is stopped. See "Timers"
   "weather": null,                    // or:
   // {"location": "London", "unit": "F", "temp": 72, "code": 3, "is_day": true, "summary": "Overcast", "high": 80, "low": 61,
   //  "hourly": [{"ts": 1731603600000, "temp": 74, "code": 2}],            // next 8 hours
@@ -96,11 +99,11 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
   "settings": {
     "agents": [{"id": "a1", "name": "Juniper", "wake": ["hey juniper"], "color": "#0E5A6B", "calendar": true,
                 "permissions": {"screen": true, "views": true, "settings": true, "handoff": true, "design": true,
-                                "music": true, "house": true, "camera": false,
+                                "music": true, "house": true, "announce": true, "camera": false,
                                 "speak_first": "ask"}},        // "off" | "ask" | "open"; see "What an agent may do"
                {"id": "a2", "name": "Sage", "wake": ["hey sage"], "color": "#B4532A", "calendar": true,
                 "permissions": {"screen": true, "views": true, "settings": true, "handoff": true, "design": true,
-                                "music": true, "house": true, "camera": false, "speak_first": "ask"}}],
+                                "music": true, "house": true, "announce": true, "camera": false, "speak_first": "ask"}}],
     // The default names are "Assistant" and "Second assistant" with the phrases "hey assistant" and
     // "hey second assistant". An agent's name is at most 24 characters; it has up to 4 wake phrases.
     "location": {"name": "London", "lat": 51.5072, "lon": -0.1276},
@@ -116,13 +119,13 @@ messages and owns the hardware (mic, speaker, BLE, wake word).
     "mic_threshold": 0,               // conversation microphone gate (RMS). 0 = automatic: none in a quiet room,
                                       // just above the background when a television or the like is on
     "wake_sensitivity": 3,            // 1 to 5: how readily the hub wakes to a name. 1 = strict, fewest false wakes;
-                                      // 5 = eager, hears quiet or far-away speech. 3 is what earlier versions did.
+                                      // 5 = eager, hears quiet or far-away speech. See "Wake sensitivity"
     "voice_gain": 70,                 // percent, 30 to 100: level of the agents' voices before the tablet's volume
     "theme": "auto",                  // "auto" | "light" | "dark"
     "night": {"start": "22:00", "end": "06:00"},
     "timezone": "Europe/London"      // the tablet's own zone is used until one is saved; "UTC" is the last resort
   },
-  "version": "0.15.0"
+  "version": "0.16.0"
 }
 ```
 
@@ -159,7 +162,7 @@ checking that prefix. Show it when `id` equals `state.music.art_id`.
 An agent asked the screen to change (`hub.screen.show`, or a new view).
 
 ```jsonc
-{"type": "navigate", "page": "home|calendar|cards|news|weather|music|view|custom",
+{"type": "navigate", "page": "home|calendar|cards|news|weather|music|house|view|custom",
  "id": "p1",          // page "custom": which page of state.design.pages
  "agent": "a1",      // page "view": whose view to show
  "by": "a1"}         // the agent that asked
@@ -189,13 +192,15 @@ Every command is `{"cmd": "...", ...}`.
 | `unpair` | `agent` | forget that agent's pairing |
 | `import_pairing` | `agent` | adopt pairing files pushed over adb into `import/a1` or `import/a2` (the folder names of the earlier slot ids are still read); for a tablet whose Bluetooth cannot advertise |
 | `set_token` | `agent`, `token` | save that agent's SDK token (`mgst_...`) |
-| `save_settings` | `settings` | replace settings (same shape as `state.settings`) |
+| `save_settings` | `settings`, `base` | save settings (both in the shape of `state.settings`). `base` is what the sheet showed when it opened: only what differs between the two is changed, so a setting an agent changed meanwhile stays. Without `base` everything is replaced |
 | `dismiss` | `id` | remove a feed item |
-| `cancel_timer` | `id` | cancel a timer |
+| `cancel_timer` | `id` | cancel or stop that timer |
+| `stop_timers` | | stop every timer that is ringing (the Stop button); the ones still running carry on |
+| `drawn` | | sent once per page load, after a whole state is on screen. hubboot trusts new code only after this; see "Live updates" |
 | `refresh` | | refetch weather, calendar and news now |
 | `open_article` | `link` | open a headline's article in the hub's reader. `link` must be the `link` of an item in `state.news.items`; anything else is ignored |
 | `reset_news_feeds` | | replace the news feed list with the recommended set |
-| `ui_state` | `page`, `agent`, `id` | the page now on screen: `home`, `calendar`, `cards`, `news`, `weather`, `music`, `view` (with `agent`, whose view), `custom` (with `id`, a page of the house design) or `settings`. Sent on every page change and once at start |
+| `ui_state` | `page`, `agent`, `id` | the page now on screen: `home`, `calendar`, `cards`, `news`, `weather`, `music`, `house`, `view` (with `agent`, whose view), `custom` (with `id`, a page of the house design) or `settings`. Sent on every page change and once at start |
 | `interact` | `target`, `id`, `kind`, ... | someone used an agent's card or view; see "Interactive cards and views" |
 | `close_view` | `id` | close an agent's view for good |
 | `clear_tile` | `agent`, `slot` | remove a Home tile |
@@ -218,7 +223,7 @@ Python calls these on the native object passed to `api.start`:
 | method | meaning |
 |---|---|
 | `emit(json: String)` | forward to the UI |
-| `micMode(mode: String)` | `"wake"` (16 kHz to the wake-word engine), `"call"` (24 kHz frames to `push_mic`), `"off"` |
+| `micMode(mode: String)` | where the microphone's sound goes. `"wake"`: to the wake-word engine. `"call"`: to `push_mic`, from now on. `"question"`: to `push_mic`, beginning where the wake phrase ended. `"off"`: the recorder is closed. See "The microphone" |
 | `wakePhrases(json: String)` | JSON list of phrases the wake engine listens for |
 | `speakerWrite(pcm: ByteArray): Int` | queue 24 kHz mono PCM16LE, return bytes still pending |
 | `speakerFlush(): Int` | drop queued audio, return bytes dropped |
@@ -228,8 +233,10 @@ Python calls these on the native object passed to `api.start`:
 | `musicVolume(percent: Int)` | the tablet's media volume |
 | `musicRefresh()` | report the music state and send the album art again |
 | `ambientLevel(): Int` | how loud the room was just before the wake phrase (RMS, 0 to 32767; 0 = not known). Sets the conversation's microphone gate when `settings.mic_threshold` is 0 |
-| `chime(name: String)` | `"wake"`, `"end"`, `"timer"`, `"error"` |
-| `say(text: String)` | speak with the tablet's own TTS (announcements) |
+| `nameMs(): Int` | how much of the start of the last `"question"`, in ms, may still be the wake phrase itself |
+| `chime(name: String)` | `"wake"`, `"end"`, `"timer"`, `"error"`, `"ask"` (an agent wants to talk) |
+| `say(text: String)` | speak with the tablet's own TTS (announcements, the name of a timer) |
+| `canSay(): Boolean` | whether the tablet has a voice for `say` at all |
 | `bleOpen(name: String)` | advertise the setup service under that name |
 | `bleSend(packet: ByteArray)` | notify one packet on the TX characteristic |
 | `bleMtu(): Int` | negotiated ATT MTU |
@@ -238,8 +245,6 @@ Python calls these on the native object passed to `api.start`:
 | `openArticle(url: String, title: String)` | show the article in a full-screen reader over the dashboard |
 | `closeArticle()` | close the reader if it is open |
 
-`chime` also takes `"ask"`: an agent wants to talk.
-
 Kotlin calls these on `hubcore.api`:
 
 | function | meaning |
@@ -247,12 +252,74 @@ Kotlin calls these on `hubcore.api`:
 | `start(files_dir, import_dir, timezone, native)` | boot the core |
 | `command(json)` | a UI command |
 | `on_wake(phrase)` | the wake engine heard a phrase |
-| `push_mic(pcm)` | one 40 ms frame, 960 samples of 24 kHz PCM16LE, while `micMode` is `"call"` |
+| `push_mic(pcm)` | one 40 ms frame, 960 samples of 24 kHz PCM16LE, while `micMode` is `"call"` or `"question"`. After `"question"` the first ones come in a burst: they were said a moment ago |
 | `mic_status(ok, wake_ready, detail)` | microphone and wake engine health |
 | `ble_write(packet)` | a write to the RX characteristic |
 | `ble_event(name, detail)` | `"connected"`, `"disconnected"`, `"failed"` |
 | `music_state(json)` | what the music app is doing; the fields of `state.music` |
 | `stop()` | shut down |
+
+`hubboot` calls two more: `busy()`, true while a restart would be noticed (a
+conversation, a pairing, a timer that rings or ends within five minutes), and
+`health()`; see "A bad commit".
+
+## The microphone
+
+One recorder, at 24 kHz, stays open for as long as the hub listens at all.
+Opening one takes long enough to lose the first words after the name. The
+shell turns its sound into 16 kHz for the wake-word engine and keeps the last
+8 seconds in memory, nowhere else.
+
+When the engine hears a phrase it also says when the phrase ended, from the
+times of the words it recognised. The core answers `on_wake` with
+`micMode("question")`, and the frames that reach `push_mic` begin there: every
+word since the name, first to last. The cut errs on the early side, because a
+bit of the name in front of a question does no harm and a missing first word
+does; `nameMs()` says how much of the start that can be. A tap on an agent uses
+`"call"`: from now on.
+
+The core then waits 120 ms and listens for a pause. Whoever goes straight on
+talking gets no chime, since it would land on top of their words. Whoever stops
+after the name gets the `"wake"` chime, and the name is thrown away: Muse would
+answer the bare name, right over the question that follows.
+
+## A conversation with an agent
+
+Each connected agent has two connections to its Muse. One carries its commands
+and messages. The other, the voice line, is opened before anyone speaks, because
+opening it takes most of a second. It registers no device. When Muse closes it,
+the hub opens the next, with longer pauses if lines keep ending early. Before a
+conversation relies on it the hub asks it for a sign of life; one that does not
+answer within two seconds is replaced, and the conversation goes on over the new
+one.
+
+What is said while Muse is still opening the conversation is kept (up to 45
+seconds) and then sent up to three times as fast as it was spoken, until it has
+caught up. So the screen says "Listening" from the first moment.
+
+A conversation belongs in the hub's own Muse chat. If Muse answers and will not
+open that chat, this one conversation goes to the main chat, with a toast, and
+the next one asks for the hub's chat again. A connection that fails is tried
+again on a new line, never moved to the other chat.
+
+## Timers
+
+`hub.timer.set` and the timer button of a recipe step add to `state.timers`,
+at most 12. A timer that ends rings: the `"timer"` chime every 3 seconds and its
+name out loud every 30, until somebody stops it with the Stop button
+(`stop_timers`), the small x (`cancel_timer`) or by asking an agent
+(`hub.timer.cancel`, which without a label stops what is ringing and leaves the
+rest). After 15 minutes nobody is there: it goes quiet and leaves a card. During
+a conversation it chimes once, as it ends, and rings on afterwards.
+
+The UI shows a bar along the foot of the screen for as long as something rings:
+the timer's name, how long ago it ended, and Stop. It is over every page, the
+night view, a conversation and Settings.
+
+Timers are written to `timers.json` as they change and come back after a
+restart or a power cut. One that ended while the hub was off rings as soon as it
+is back, and says how late it is; more than an hour late, it is a card instead.
+Cards and open views come back the same way (`cards.json`).
 
 ## Themes
 
@@ -306,7 +373,7 @@ links", for calendars that are not connected to an assistant.
 ## What an agent may do
 
 Agents act on the hub only through the commands in `hubcore/commands.py`.
-Eight groups of them, and the way an agent may start a conversation, are
+Nine groups of them, and the way an agent may start a conversation, are
 switched per agent in Settings, under the agent's card, bound to
 `settings.agents[].permissions` (draft fields, saved with `save_settings`).
 Everything is on by default except `camera`:
@@ -320,12 +387,22 @@ Everything is on by default except `camera`:
 | `design` | Redesign the hub's look and layout | `hub.design.set`, `hub.design.reset` |
 | `music` | Play and control music | `hub.music.play`, `hub.music.control`, `hub.music.volume` |
 | `house` | Control the house | `hub.house.set`, `hub.house.update`, `hub.house.clear`, and taps on the House page (see "The house") |
+| `announce` | Speak up with announcements | `hub.announce` (see "Announcements") |
 | `camera` | Use the camera | `hub.camera.look`. Off by default (see "The camera") |
 | `speak_first` | Start a conversation | `hub.conversation.request`. Three choices: `off` "Never", `ask` "Ask on screen first" (default), `open` "Open the microphone after a short warning" |
 
 A refused command returns an error the agent can read. Nothing an agent can
 call touches pairing, tokens, wake phrases, permissions, calendar links or
 the other agent's setup.
+
+## Announcements
+
+`hub.announce` says a sentence or two out loud, after a chime, and leaves it on
+screen as a card for two hours. In the quiet hours (`settings.night`), during a
+conversation and on a tablet without a voice it is only the card. An agent may
+speak up three times in ten minutes. The result tells it what happened:
+`{announced: bool, on_screen: true, note}`, with `note` saying why when it was
+not spoken.
 
 ## Agent views
 
@@ -423,8 +500,10 @@ mechanism: no call transfer.
 labelled "Wake word sensitivity" with the ends marked "Strict" and "Eager"
 and a line of help: "Lower it if the hub wakes when nobody called it. Raise it
 if you have to repeat yourself." The native wake engine maps the level to how
-many times in a row it must hear the phrase, how many stray words may come
-before it, and how loud the speech has to be.
+many times in a row it must hear the phrase. From 3 up the phrase counts
+wherever it comes in what the hub hears: with a television on, nothing it hears
+ever pauses, so nobody ever opens a sentence with the name. On 1 and 2 at most
+no word or one may come before it, and the speech has to be loud enough.
 
 ## The house design
 
@@ -806,20 +885,21 @@ Called by Kotlin:
   factory code. Then starts the updater thread.
 - `ui_root() -> str`: absolute directory of the live `ui`, or `""` for the
   screens inside the app.
-- `ui_ready()`: the page loaded and asked for state. Part of the health check.
+- `ui_ready()`: the page loaded. Part of the health check.
 - `stop()`.
 
 Called by `hubcore` (which must work when `hubboot` is absent, as in tests):
 
 - `status() -> dict` (the `state.live` shape below).
 - `request(action)` with `check`, `previous`, `factory`, `enable`, `disable`.
-- `KERNEL` (int, 1 now).
+- `KERNEL` (int, 2 now). 2 came with 0.16: the current Muse SDK, a microphone
+  that stays open (`micMode("question")`, `nameMs`), `canSay`, and `api.health`.
 
 Calls `native.liveReloadUi(root)` (screens changed, logic did not: the page
 reloads from `root`, `""` meaning the built-in screens) and
 `native.liveRestart()` (logic changed: the app restarts itself). Before a
-restart it asks `hubcore.api.busy()` if that exists and waits, up to 10
-minutes, while it returns true (a conversation is running).
+restart it asks `hubcore.api.busy()` if that exists and waits, up to 30
+minutes, while it returns true.
 
 ### On the tablet
 
@@ -865,15 +945,31 @@ always wins over what was live before it.
 - Does not start: `start` falls back as above, in the same launch.
 - Kills the app: `boots` counts launches of a `trying` bundle; the third
   launch marks it bad and runs the previous bundle (or factory).
-- Starts but shows nothing: no `ui_ready()` within 60 seconds of a restart,
-  or 30 seconds of a screen reload, marks it bad and goes back.
-- Healthy: started, `ui_ready()` arrived, and 30 seconds have passed. Then
-  `trying` becomes `current`.
+- Starts but does not work: 60 seconds after a restart, or 30 after a screen
+  reload, it is still not well. It is marked bad and the hub goes back.
+- Well: `ui_ready()` arrived, and `hubcore.api.health()` has nothing to
+  complain about. After 30 seconds of that, `trying` becomes `current`.
+
+`health()` returns `{beat, drawn, failing}`:
+
+- `beat`: seconds since the hub's once-a-second loop last came round. That loop
+  runs the timers, so a hub whose loop has died looks fine and does nothing.
+  Over 10 seconds means it is not running.
+- `drawn`: seconds since the screen sent `drawn`, `null` when it never has. It
+  has to be more recent than the start (or the reload), or the screen is blank:
+  a page can load and draw nothing.
+- `failing`: names of the steps of that loop that are throwing errors now.
+
+A bundle without `health()` (from before kernel 2) is judged by `ui_ready()`
+alone. The same report is read for the rest of the hub's life: when the loop has
+not come round for two minutes, hubboot restarts the app.
 
 `last_bad` keeps `{sha, message, author, why}`; `why` is one or two lines (the
-exception type, message and `file:line` inside the bundle), never file
-contents. `hubcore` tells both agents in the hub chat when a commit was
-undone, with `why`, and toasts it on screen.
+exception type, message and `file:line` inside the bundle, or what was not well),
+never file contents. `hubcore` tells both agents in the hub chat when a commit
+was undone, with `why`, and toasts it on screen. A commit refused only because
+it needs a newer kernel is not a mistake: the agents are not told, and the toast
+asks for a new install.
 
 ### State, commands and the agents
 

@@ -29,11 +29,17 @@ import threading
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
+from musegadget import server_hosts
 from musegadget.ble_framing import ChunkAssembler, encode_chunks
 from musegadget.identity import Identity
 from musegadget.pairing import PairingError, PairingSession
 
 log = logging.getLogger(__name__)
+
+
+class BluetoothUnavailable(RuntimeError):
+    """The transport can't turn Bluetooth on; the message says why and what to do."""
+
 
 SENSITIVE_ACTIONS = frozenset({
     "provision", "provision_v2", "wifi_scan", "ota", "device.ota",
@@ -58,7 +64,11 @@ class Transport(Protocol):
 
 
 class Network(Protocol):
-    def is_online(self) -> bool: ...
+    def is_online(self) -> bool:
+        """Checks now; can take seconds. Only provisioning, on its own thread, waits on it."""
+
+    def cached_online(self) -> bool:
+        """The latest check's answer, at once, for get_device_info and wifi_scan."""
 
     def current_connection_entry(self) -> dict: ...
 
@@ -71,6 +81,27 @@ class Credentials:
     api_url: str
     api_url_v2: str
     noise_host: str
+    # The VM the Muse app was connected to during setup, or "" (preferred_vm()).
+    preferred_vm_id: str = ""
+
+
+VM_ID_MAX = 64   # the ESP32's DEVICE_KEY_VM_ID_MAX
+
+
+def preferred_vm(value: object) -> str:
+    """provision_v2's ``preferred_vm_id`` when it is a VM id, else "".
+
+    A VM id is 1 to 64 printable ASCII characters with no spaces, as on the
+    ESP32. It is only a hint, so anything else is dropped rather than refusing
+    the setup.
+    """
+    if value is None or value == "":
+        return ""
+    if (isinstance(value, str) and 0 < len(value) <= VM_ID_MAX
+            and all("!" <= c <= "~" for c in value)):
+        return value
+    log.warning("setup's preferred_vm_id isn't a VM id; ignored")
+    return ""
 
 
 class ProvisionFailed(Exception):
@@ -194,11 +225,11 @@ class SetupController:
     def device_info(self) -> dict:
         info = {
             "type": "device_info",
-            "node_id": self._identity.node_id,
+            "node_id": self._identity.setup_node_id,
             "version": self._version,
             **self._pairing.device_info(),
             "build_sha": "",
-            "network_ready": self._network.is_online(),
+            "network_ready": self._network.cached_online(),
         }
         return info
 
@@ -231,7 +262,7 @@ class SetupController:
         self.send_status("pairing_confirmed", generation)
 
     def _handle_wifi_scan(self) -> None:
-        networks = [self._network.current_connection_entry()] if self._network.is_online() else []
+        networks = [self._network.current_connection_entry()] if self._network.cached_online() else []
         self.send_encrypted_json({"type": "wifi_scan_result", "networks": networks})
 
     def _handle_provision(self, command: dict) -> None:
@@ -247,6 +278,15 @@ class SetupController:
             or text("token_type") != "device"
         ):
             self.send_status("error_missing_credentials")
+            return
+        # Setup may name the servers the device sends its credentials to; one
+        # this client doesn't allow (server_hosts) refuses the whole command
+        # before any of it is applied.
+        if not (server_hosts.api_allowed(text("api_url"))
+                and server_hosts.api_allowed(text("api_url_v2"))
+                and server_hosts.noise_allowed(text("noise_host"))):
+            log.warning("setup named a server this client doesn't allow")
+            self.send_status("error_invalid_host")
             return
         generation = 0
         with self._state_lock:
@@ -270,6 +310,7 @@ class SetupController:
             api_url=text("api_url"),
             api_url_v2=text("api_url_v2"),
             noise_host=text("noise_host"),
+            preferred_vm_id=preferred_vm(command.get("preferred_vm_id")),
         )
         threading.Thread(
             target=self._run_provision, args=(credentials, generation),

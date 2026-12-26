@@ -13,7 +13,9 @@ state. It is safe to repeat and safe to interrupt:
   wake phrases "hey bob" and "hey pepper" and the old colors: they are written
   into the saved settings explicitly, because the new defaults differ;
 * nothing is ever deleted, pairing data included, and log lines say what was
-  moved, never what it contained.
+  moved, never what it contained;
+* a pairing made before Meta's SDK kept the device id with the tokens gets that
+  id written into it, so an assistant paired with an older hub stays paired.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from musegadget import config
 
 from hubcore import settings as settings_store
 from hubcore.control import DESIGNS_FILE
+from hubcore.pairing_flow import with_node_id
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +48,7 @@ def run(files_dir) -> list[str]:
         done += _settings(files, legacy_dirs)
         done += _designs(files)
         done += _directories(files)
+        done += _pairings(files)
     except (OSError, ValueError) as exc:
         log.warning("migration to the new agent ids stopped (%s); it is tried again at the next start",
                     type(exc).__name__)
@@ -157,4 +161,18 @@ def _directories(files: Path) -> list[str]:
                 continue
         os.rename(source, target)
         done.append(f"agents/{old} -> agents/{new}")
+    return done
+
+
+# -- Pairings --------------------------------------------------------------------------------------
+
+def _pairings(files: Path) -> list[str]:
+    done = []
+    for slot in settings_store.AGENT_IDS:
+        directory = files / "agents" / slot
+        saved = config.load_json(config.PAIRING_FILE, directory)
+        named = with_node_id(saved, config.load_json(config.IDENTITY_FILE, directory))
+        if named is not saved:
+            config.save_json(config.PAIRING_FILE, named, directory)
+            done.append(f"agents/{slot}: the pairing now names its device id")
     return done

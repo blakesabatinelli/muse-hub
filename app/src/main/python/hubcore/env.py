@@ -10,7 +10,11 @@ Two things differ from the Linux box the SDK was written for:
    ``config.state_dir()``. The hub holds two pairings (one per Muse account),
    so ``state_dir()`` is routed through a context variable: each agent's
    asyncio task (and the threads it starts with ``asyncio.to_thread``) sees
-   its own directory.
+   its own directory. Two things in the SDK's service would otherwise look in a
+   folder that does not exist, and are given the right one: the plain threads
+   it starts (renewing a login, cleaning up after a removed device), and the
+   check a session makes before it sends or runs anything (is this device
+   still paired?), which happens wherever the hub happens to use the session.
 """
 
 from __future__ import annotations
@@ -19,9 +23,12 @@ import contextvars
 import os
 import re
 import ssl
+import threading
+import types
 from pathlib import Path
 
-from musegadget import config, tls
+from musegadget import config, service, tls
+from musegadget.link_client import LinkSession
 
 ANDROID_CA_DIRS = ("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")
 _PEM_BLOCK = re.compile(
@@ -43,7 +50,49 @@ def install_state_dir_routing() -> None:
         return Path(chosen) if chosen is not None else _original_state_dir()
 
     config.state_dir = routed
+    service.threading = _threading_with_context()
+    service.LinkSession = _link_session
     _routing_installed = True
+
+
+def _in_dir(directory: Path, function):
+    """``function``, always seeing ``directory`` as the SDK's state directory, on any task or thread."""
+    def run(*args):
+        token = _agent_dir.set(directory)
+        try:
+            return function(*args)
+        finally:
+            _agent_dir.reset(token)
+    return run
+
+
+def _link_session(**options) -> LinkSession:
+    """What ``Service`` opens its sessions with. It is called in the link's own task; the callbacks it
+    passes are called from anywhere."""
+    directory = config.state_dir()
+    for name in ("owner_guard", "on_unpaired"):
+        if options.get(name) is not None:
+            options[name] = _in_dir(directory, options[name])
+    return LinkSession(**options)
+
+
+class _ContextThread(threading.Thread):
+    """A thread that runs in the context it was created in."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._hub_context = contextvars.copy_context()
+
+    def run(self) -> None:
+        self._hub_context.run(super().run)
+
+
+def _threading_with_context() -> types.ModuleType:
+    """The ``threading`` module as ``musegadget.service`` sees it: the same, with that ``Thread``."""
+    module = types.ModuleType("threading")
+    module.__dict__.update(threading.__dict__)
+    module.Thread = _ContextThread
+    return module
 
 
 def use_state_dir(path) -> contextvars.Token:
@@ -98,13 +147,10 @@ def prepare_trust_store(work_dir, sources=None) -> dict:
     work.mkdir(parents=True, exist_ok=True)
     bundle = work / "cacert.pem"
     if sources is None:
-        sources = []
-        preset = os.environ.get("SSL_CERT_FILE")
-        if preset and Path(preset).resolve() != bundle.resolve():
-            sources.append(preset)
-        default = ssl.get_default_verify_paths().cafile
-        if default and Path(default).resolve() != bundle.resolve():
-            sources.append(default)
+        # After a live update that failed to start, the hub's own code runs this again in the same
+        # process, and SSL_CERT_FILE names our own bundle by then. It holds all that the first run
+        # found, so it is read like any other. (An older tablet's own store lacks newer roots.)
+        sources = [path for path in (os.environ.get("SSL_CERT_FILE"), ssl.get_default_verify_paths().cafile) if path]
         sources.extend(ANDROID_CA_DIRS)
     roots = collect_roots(sources)
     kept = [der for der in roots if tls.distrusted_name(der) is None]

@@ -64,6 +64,50 @@ fun runAll() {
     // One 40 ms capture frame at 48 kHz becomes exactly the 960 samples Muse wants.
     check(Decimator2().process(ShortArray(1920)).size == 960) { "40 ms frame is not 960 samples" }
 
+    // 24 to 16 kHz, for the wake word engine: two samples for every three, whatever the chunking.
+    val voice = tone(1000.0, 24000, 24000)
+    val slower = Resampler24To16().process(voice)
+    check(slower.size == 16000) { "expected 16000 samples, got ${slower.size}" }
+    check(abs(rms(slower) / rms(voice) - 1.0) < 0.02) { "1 kHz gain ${rms(slower) / rms(voice)}" }
+    val late = tone(1000.0, 16000, 16000)           // the same tone, and at most 1.3 ms late
+    check((200 until 15900).all { abs(slower[it + 21] - late[it]) < 1700 }) { "the resampled tone is not the tone" }
+    val hiss = rms(Resampler24To16().process(tone(10000.0, 24000, 24000))) / rms(tone(10000.0, 24000, 24000))
+    check(hiss < 0.01) { "10 kHz would come back as 6 kHz: gain $hiss" }
+    val pieceByPiece = Resampler24To16()
+    val slow = ArrayList<Short>()
+    offset = 0
+    val lengths = intArrayOf(960, 1, 2, 959, 1, 1, 480, 7)
+    while (offset < voice.size) {
+        val size = minOf(lengths[turn++ % lengths.size], voice.size - offset)
+        slow.addAll(pieceByPiece.process(voice.copyOfRange(offset, offset + size)).toList())
+        offset += size
+    }
+    check(slow == slower.toList()) { "chunked 24 to 16 differs: ${slow.size} samples" }
+    pieceByPiece.reset()
+    check(pieceByPiece.process(voice).contentEquals(slower)) { "reset left something behind" }
+    check(Resampler24To16().process(ShortArray(2400) { 32767 }).drop(100).all { it > 32700 }) { "full-scale 24 to 16 wrapped" }
+
+    // The last few seconds of sound, by sample number.
+    val tail = Tail(10)
+    check(tail.start == 0L && tail.end == 0L) { "an empty tail" }
+    tail.add(shortArrayOf(0, 1, 2, 3, 4, 5))
+    check(tail.read(2, 3).contentEquals(shortArrayOf(2, 3, 4))) { "read ${tail.read(2, 3).toList()}" }
+    tail.add(ShortArray(20) { (6 + it).toShort() })                 // more than it can hold
+    check(tail.end == 26L && tail.start == 16L) { "holds ${tail.start} to ${tail.end}" }
+    check(tail.read(16, 10).contentEquals(ShortArray(10) { (16 + it).toShort() })) { "wrapped ${tail.read(16, 10).toList()}" }
+    check(runCatching { tail.read(15, 3) }.isFailure && runCatching { tail.read(24, 3) }.isFailure) { "read what is not there" }
+
+    // When the phrase ended, from the word times of a finished result.
+    val timed = """{
+      "result" : [{ "conf" : 1.0, "end" : 1.2, "start" : 0.9, "word" : "the" }, { "conf" : 0.9, "end" : 1.41, "start" : 1.2, "word" : "hey" },
+        { "conf" : 1.0, "end" : 1.80, "start" : 1.41, "word" : "bob" }, { "conf" : 1.0, "end" : 2.1, "start" : 1.8, "word" : "what" }],
+      "text" : "the hey bob what"
+    }"""
+    check(phraseEnd(timed, "hey bob") == 1.8 && phraseEnd(timed, "hey pepper") == -1.0) { "end ${phraseEnd(timed, "hey bob")}" }
+    check(phraseEnd("{\"text\" : \"hey bob\"}", "hey bob") == -1.0 && phraseEnd("", "hey bob") == -1.0) { "an end out of nowhere" }
+    check(phraseEnd(timed, "") == -1.0) { "an empty phrase ended" }
+    check(lastWordEnd(timed, 1.9) == 1.8 && lastWordEnd(timed, 9.0) == 2.1 && lastWordEnd(timed, 0.5) == -1.0) { "last word ${lastWordEnd(timed, 1.9)}" }
+
     // PCM bytes are little-endian and signed values survive.
     val bytes = pcm16le(shortArrayOf(1, -2, 0x1234, Short.MIN_VALUE))
     val expected = byteArrayOf(1, 0, 0xFE.toByte(), 0xFF.toByte(), 0x34, 0x12, 0, 0x80.toByte())
@@ -106,6 +150,7 @@ fun runAll() {
     check(m1.observe(partial("hey bob")) == null) { "woke on the first sighting" }
     check(m1.observe(partial("hey bob")) == null) { "woke on the second sighting" }
     check(m1.observe(partial("hey bob what")) == "hey bob") { "stable phrase did not wake" }
+    check(m1.held == 3) { "held for ${m1.held}" }
     check(m1.observe(partial("hey bob what is")) == null) { "matcher did not reset after waking" }
 
     // A guess the recogniser takes back never wakes: "they bought..." flickers through "hey bob".
@@ -114,15 +159,15 @@ fun runAll() {
     check(heard(fresh(), partial("hey bob"), partial("hey bobby"), partial("hey bob"), partial("hey bobby said"))
           == null) { "an unstable guess woke the hub" }
 
-    // Mid-sentence mentions do not wake; one stray word in front (a cough, "[unk]", "okay") is allowed.
-    check(heard(fresh(), partial("i told him hey bob"), partial("i told him hey bob"), partial("i told him hey bob is"),
-                ended("i told him hey bob is silly")) == null) { "a mid-sentence mention woke the hub" }
+    // The name counts anywhere in what was heard: with a television on, nobody ever opens a sentence.
+    check(heard(fresh(), partial("i told him hey bob"), partial("i told him hey bob"), partial("i told him hey bob is"))
+          == "hey bob") { "the name was missed because something else was said first" }
     check(heard(fresh(), partial("pass the pepper"), partial("pass the pepper please"), partial("pass the pepper please"),
                 ended("pass the pepper please")) == null) { "pass the pepper woke the hub" }
     check(heard(fresh(), partial("[unk] hey pepper"), partial("[unk] hey pepper"), partial("[unk] hey pepper set"))
           == "hey pepper") { "one leading word should be allowed" }
-    check(heard(fresh(), partial("[unk] the hey pepper"), partial("[unk] the hey pepper"), partial("[unk] the hey pepper"))
-          == null) { "two leading words should block" }
+    check(heard(fresh(), partial("hey bob [unk] hey pepper"), partial("hey bob [unk] hey pepper"), partial("hey bob [unk] hey pepper"))
+          == "hey pepper") { "the last name should win" }
 
     // Said alone, then silence: the utterance ends after two sightings and still wakes.
     check(heard(fresh(), partial("hey pepper"), ended("hey pepper")) == "hey pepper") { "phrase then silence did not wake" }
@@ -145,8 +190,9 @@ fun runAll() {
     check(nested.observe(partial("bob")) == "bob") { "short phrase should still match" }
     println("DspTest: all checks passed")
 
-    // Wake sensitivity: level 3 is the behaviour before the slider existed.
-    check(wakeTuning(3) == WakeTuning(3, 2, 1, 0)) { "level 3 changed: ${wakeTuning(3)}" }
+    // Wake sensitivity: from the middle up the name counts anywhere, the two strict levels want it first.
+    check(wakeTuning(3) == WakeTuning(3, 2, ANYWHERE, 0)) { "level 3 changed: ${wakeTuning(3)}" }
+    check(wakeTuning(1).maxLeadWords == 0 && wakeTuning(2).maxLeadWords == 1) { "strict levels" }
     check(wakeTuning(0) == wakeTuning(1) && wakeTuning(9) == wakeTuning(5)) { "levels are not clamped" }
     for (level in 1..4) {
         val a = wakeTuning(level)
@@ -162,11 +208,12 @@ fun runAll() {
     check(heard(tuned(1), partial("hey bob"), partial("hey bob"), partial("hey bob"), partial("hey bob"), partial("hey bob what")) == "hey bob") { "strict never woke" }
     check(heard(tuned(1), *Array(6) { partial("[unk] hey bob") }) == null) { "strict woke with a lead word" }
     check(heard(tuned(1), partial("hey bob"), partial("hey bob"), ended("hey bob")) == null) { "strict woke on a short utterance" }
-    // Eager: two sightings wake, two stray words are allowed, and a lone end-of-utterance result counts.
+    check(heard(tuned(2), *Array(6) { partial("i told him hey bob") }) == null) { "level 2 woke mid-sentence" }
+    check(heard(tuned(2), *Array(4) { partial("okay hey bob") }) == "hey bob") { "level 2 refused one word in front" }
+    // Eager: two sightings wake, and a lone end-of-utterance result counts.
     check(heard(tuned(5), partial("hey bob"), partial("hey bob")) == "hey bob") { "eager needed more than two" }
-    check(heard(tuned(5), partial("oh okay hey pepper"), partial("oh okay hey pepper")) == "hey pepper") { "eager refused two lead words" }
+    check(heard(tuned(5), partial("oh okay hey pepper"), partial("oh okay hey pepper")) == "hey pepper") { "eager refused lead words" }
     check(heard(tuned(5), ended("hey pepper")) == "hey pepper") { "eager ignored a final result" }
-    check(heard(tuned(5), partial("i told him that hey bob"), partial("i told him that hey bob")) == null) { "eager woke mid-sentence" }
     // The default constructor and level 3 agree.
     check(heard(tuned(3), partial("hey bob"), partial("hey bob")) == null &&
         heard(tuned(3), partial("hey bob"), partial("hey bob"), partial("hey bob")) == "hey bob") { "level 3 differs from the default" }

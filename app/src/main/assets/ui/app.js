@@ -14,6 +14,7 @@
 
   var S = null;               // last full state snapshot
   var draft = null;           // settings draft, seeded when the sheet opens
+  var draftBase = null;       // the same settings as they were then: the core saves only what differs
   var settingsOpen = false;
   var hadPairing = false;
   var armed = {};             // button key -> timeout id (two-tap confirmations)
@@ -1139,6 +1140,27 @@
     }
   }
 
+  /* A timer that has ended rings until somebody stops it: a bar over everything, with the one button that matters. */
+  function renderRing() {
+    var list = timersSorted().filter(function (t) { return num(t.rang, 0) > 0; }), on = list.length > 0, root = document.documentElement;
+    if (root.hasAttribute('data-ring') !== on) { if (on) root.setAttribute('data-ring', ''); else root.removeAttribute('data-ring'); }
+    $('ring').hidden = !on;
+    if (!on) { sigs.ring = null; return; }
+    if (!changed('ring', list.map(function (t) { return [t.id, t.label, t.ends].join('~'); }).join('|'))) return;
+    var names = list.map(function (t) { return str(t.label).trim() || 'Timer'; });
+    setText($('ringT'), names.length > 1 ? names.length + ' timers are done' : names[0] + (/timer$/i.test(names[0]) ? ' is done' : ' timer is done'));
+    $('ringS').setAttribute('data-ends', String(num(list[0].ends, 0)));
+    $('ringS').setAttribute('data-names', names.length > 1 ? names.join(', ') : '');
+    $('ringStop').disabled = false;
+    tickRing();
+  }
+  function tickRing() {
+    if ($('ring').hidden) return;
+    var s = $('ringS'), names = s.getAttribute('data-names');
+    var ago = Math.floor(Math.max(0, nowMs() - Number(s.getAttribute('data-ends'))) / 1000) * 1000;
+    setText(s, names || 'Ended ' + fmtCountdown(ago) + ' ago');
+  }
+
   var STATUS_LABEL = { unpaired: 'Set up', pairing: 'Pairing', connecting: 'Connecting', online: 'Online', offline: 'Offline', error: 'Needs attention' };
   function titleCase(s) { return s.replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); }); }
   /* the core names its two slots a1 and a2; those ids are never shown: a nameless slot reads as its default name */
@@ -2126,8 +2148,9 @@
 
   /* ------------------------------------------------------------ call overlay */
 
-  var PHASES = { connecting: 'Connecting', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
-  var HINTS = { connecting: 'Getting ready', listening: 'Go ahead, I am listening', thinking: 'One moment', speaking: 'Tap anywhere here to interrupt' };
+  /* what is said while the call is still opening is kept and sent, so there is nothing to wait for */
+  var PHASES = { connecting: 'Listening', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
+  var HINTS = { connecting: 'Go ahead, I am listening', listening: 'Go ahead, I am listening', thinking: 'One moment', speaking: 'Tap anywhere here to interrupt' };
   var CAP_K = [[48, '--t7'], [100, '--t6'], [170, '--t5'], [260, '--t4'], [1e9, '--t3']];    // caption size (a token from the type scale) by text length
   var callColor = '';
 
@@ -2632,13 +2655,13 @@
   var PERMS = [['screen', 'Change what is on screen'], ['views', 'Show its own views and Home tiles'],
     ['settings', 'Change hub settings'], ['handoff', 'Leave cards for the other assistant'],
     ['design', "Redesign the hub's look and layout"], ['music', 'Play and control music'],
-    ['house', 'Control the house'], ['camera', 'Use the camera']];
+    ['house', 'Control the house'], ['announce', 'Speak up with announcements'], ['camera', 'Use the camera']];
   var SPEAK = [['off', 'Never'], ['ask', 'Ask on screen first'], ['open', 'Open the microphone after a short warning']];
   function permsOf(p) {
     var q = isObj(p) ? p : {}, sf = 'ask';
     SPEAK.forEach(function (o) { if (q.speak_first === o[0]) sf = o[0]; });
     return { screen: q.screen !== false, views: q.views !== false, settings: q.settings !== false, handoff: q.handoff !== false, design: q.design !== false, music: q.music !== false,
-      house: q.house !== false, camera: q.camera === true, speak_first: sf };   // the camera is the one switch that is off unless state says it is on
+      house: q.house !== false, announce: q.announce !== false, camera: q.camera === true, speak_first: sf };   // the camera is the one switch that is off unless state says it is on
   }
   /* wake_sensitivity: 1 (strict) to 5 (eager); an older core without it means 3, what it always did */
   function clampSens(v) { return Math.max(1, Math.min(5, Math.round(num(v, 3)))); }
@@ -2761,7 +2784,7 @@
     cline.hidden = true;
     card.appendChild(cline);
 
-    /* what this agent may do: eight switches and one three-way choice, all draft fields */
+    /* what this agent may do: a switch each and one three-way choice, all draft fields */
     var ph = el('div', 'flabel a-perm-h', 'Permissions');
     card.appendChild(ph);
     PERMS.forEach(function (o) {
@@ -3396,7 +3419,7 @@
           var pm = a.permissions;
           return { id: a.id, name: name, wake: wake, color: a.color, calendar: a.calendar !== false,
             permissions: { screen: pm.screen, views: pm.views, settings: pm.settings, handoff: pm.handoff, design: pm.design, music: pm.music,
-              house: pm.house, camera: pm.camera, speak_first: pm.speak_first } };
+              house: pm.house, announce: pm.announce, camera: pm.camera, speak_first: pm.speak_first } };
         }),
         location: { name: d.location.name.trim(), lat: lat, lon: lon },
         unit: d.unit,
@@ -3431,6 +3454,7 @@
     showErr(null);
     $('settings').hidden = false;
     buildSettings();
+    draftBase = collectSettings().settings || null;     // before anything is edited
     $('sheetBody').scrollTop = 0;
     reportUi();
   }
@@ -4637,6 +4661,7 @@
       updateNow();
     }
     tickTimers();
+    tickRing();
     tickMusic();
     tickPair();
     tickCountdowns();
@@ -4659,6 +4684,7 @@
     renderCalendar();
     renderFeed();
     renderTimers();
+    renderRing();
     renderStrip();
     renderHint();
     var news = newsSorted();
@@ -4678,6 +4704,18 @@
     hadPairing = pairing;
     if (settingsOpen) updateSettingsLive();
     document.body.setAttribute('data-ready', '1');
+    sayDrawn();
+  }
+
+  /* Once per page load: this page has put a whole state on screen. The updater trusts new code only after this, so it is said last,
+   * after everything above went through, and not while the page is on show without a word on it. */
+  var drawnSaid = false;
+  function sayDrawn() {
+    if (drawnSaid) return;
+    var on = $('track').children[page];
+    if (document.visibilityState === 'visible' && !(on && on.offsetHeight && on.innerText.trim())) return;
+    drawnSaid = true;
+    send({ cmd: 'drawn' });
   }
 
   function receive(json) {
@@ -4758,7 +4796,7 @@
     sigs = {};
     resetDesign();
     tick(true);
-    if (S) { renderWeather(); renderTimers(); renderHint(); var n = newsSorted(); renderNews(n); renderViews(); renderPrompt(); }
+    if (S) { renderWeather(); renderTimers(); renderRing(); renderHint(); var n = newsSorted(); renderNews(n); renderViews(); renderPrompt(); }
   };
 
   /* ------------------------------------------------------------ events */
@@ -4814,6 +4852,12 @@
     var b = e.target.closest ? e.target.closest('.x') : null;
     if (b) send({ cmd: 'cancel_timer', id: b.getAttribute('data-id') });
   }
+  on('ringStop', 'click', function () {
+    var b = $('ringStop');
+    b.disabled = true;                              // the next state takes the bar away; if it never comes, it can be tapped again
+    setTimeout(function () { b.disabled = false; }, 2000);
+    send({ cmd: 'stop_timers' });
+  });
   on('timers', 'click', cancelTimer);
   on('timersList', 'click', cancelTimer);
   on('newsChips', 'click', function (e) {
@@ -4845,7 +4889,7 @@
     var r = collectSettings();
     if (r.errors) { showErr(r.errors); return; }
     showErr(null);
-    send({ cmd: 'save_settings', settings: r.settings });
+    send(draftBase ? { cmd: 'save_settings', settings: r.settings, base: draftBase } : { cmd: 'save_settings', settings: r.settings });
     closeSettings();
   });
   /* rotating the tablet changes how many days the week grid shows; the player bar coming or going changes the height the pages have */

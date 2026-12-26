@@ -17,6 +17,7 @@ class NativeBridge(
     private val player: MusicControl,
     private val camera: HubCamera,
     private val speak: (String) -> Unit,
+    private val canSpeak: () -> Boolean,
     private val onWakeState: () -> Unit,
     private val restart: () -> Unit,
 ) {
@@ -64,11 +65,16 @@ class NativeBridge(
 
     fun ambientLevel(): Int = mic.ambientLevel()
 
+    fun nameMs(): Int = mic.nameMs
+
     fun wakeSensitivity(level: Int) = wake.setSensitivity(level)
 
     fun chime(name: String) = speaker.chime(name)
 
     fun say(text: String) = speak(text)
+
+    /** Whether this tablet has a text-to-speech voice at all. Without one, [say] is silent. */
+    fun canSay(): Boolean = canSpeak()
 
     fun bleOpen(name: String) = ble.open(name)
 

@@ -60,6 +60,9 @@ def test_the_muse_app_can_pair_an_agent_over_the_native_transport(tmp_path, nati
         **kw, generate_key=lambda: ec.derive_private_key(scalar, ec.SECP256R1()),
         random_bytes=lambda n: unb64(APP["device_nonce"])))
     monkeypatch.setattr("musegadget.network.is_online", lambda timeout=5.0: True)
+    # The recorded handshake is bound to the device id it was made with.
+    assert identity.Identity(APP["mac"]).setup_node_id == "gadget-000001"      # what a new setup offers
+    monkeypatch.setattr(identity.Identity, "setup_node_id", property(lambda self: APP["node_id"]))
     steps, fetched = [], []
 
     def fetch(token, root):
@@ -76,7 +79,7 @@ def test_the_muse_app_can_pair_an_agent_over_the_native_transport(tmp_path, nati
     flow.ble_event("connected")
     phone.write({"action": "get_device_info"})
     info = phone.read(lambda m: m.get("type") == "device_info")
-    assert info["node_id"] == "homelink-000001" and info["network_ready"] is True
+    assert info["node_id"] == APP["node_id"] and info["network_ready"] is True
 
     phone.write(hello())
     assert phone.read(lambda m: m.get("type") == "pairing_ready")["device_pub"] == APP["device_pub"]
@@ -91,7 +94,8 @@ def test_the_muse_app_can_pair_an_agent_over_the_native_transport(tmp_path, nati
     phone.write(mobile.seal({
         "action": "provision_v2", "ssid": "HomeNet", "password": "", "access_token": "device-access",
         "refresh_token": "device-refresh", "token_type": "device", "username": "sam",
-        "api_url": "", "api_url_v2": "https://api.example", "noise_host": "noise.example"}))
+        "api_url": "", "api_url_v2": "https://api.muse.ai", "noise_host": "hatch.metaaivm.com",
+        "preferred_vm_id": "vm-1"}))
     status("auth_ok")
     deadline = time.monotonic() + 3
     while steps[-1] != "closed":
@@ -99,8 +103,10 @@ def test_the_muse_app_can_pair_an_agent_over_the_native_transport(tmp_path, nati
         time.sleep(0.01)
     saved = config.load_json(config.PAIRING_FILE, directory)
     assert (saved["access_token"], saved["refresh_token"]) == ("device-access", "device-refresh")
-    assert saved["api_url_v2"] == "https://api.example" and saved["sdk_token_hint"] == "none"
-    assert fetched == [("device-access", "https://api.example")]
+    assert saved["api_url_v2"] == "https://api.muse.ai" and saved["sdk_token_hint"] == "none"
+    assert saved["node_id"] == APP["node_id"] and saved["preferred_vm_id"] == "vm-1"
+    assert config.pairing_state(directory)[0] == config.VALID               # the SDK's service will use it
+    assert fetched == [("device-access", "https://api.muse.ai")]
     assert flow.paired and "verifying" in steps and "paired" in steps
     assert native.named("bleClose") == [()]
 
@@ -110,7 +116,8 @@ def test_a_rejected_token_is_reported_and_nothing_is_saved(tmp_path, native):
     from hubcore.pairing_flow import save_pairing
     creds = Credentials("a", "r", "u", "", "https://api.example", "n.example")
     with pytest.raises(ProvisionFailed) as failure:
-        save_pairing(creds, lambda save: save(), tmp_path, None, fetch=lambda token, root: ([], 401))
+        save_pairing(creds, lambda save: save(), tmp_path, None, "gadget-000001",
+                     fetch=lambda token, root: ([], 401))
     assert failure.value.status == "auth_failed" and not (tmp_path / "pairing.json").exists()
 
 
@@ -142,6 +149,29 @@ def test_import_adopts_files_from_another_machine(tmp_path):
     assert import_pairing(source, target) == "Saved pairing lacks device tokens."
     config.save_json(config.PAIRING_FILE, {"access_token": "a", "refresh_token": "r"}, source)
     assert import_pairing(source, target) is None
+    # Made by an SDK from before pairings named their device: the hub fills in the id it was made under.
     assert identity.load_or_create(target).node_id == "homelink-000007"
     assert config.load_json(config.PAIRING_FILE, target)["refresh_token"] == "r"
     assert not source.exists()
+
+
+def test_describing_the_hub_never_waits_for_the_network(tmp_path, native, monkeypatch):
+    """The Muse app drops a device that takes more than about three seconds to describe itself, and a
+    check of the network can take longer than that."""
+    checking = threading.Event()
+
+    def slow(timeout=5.0):
+        checking.set()
+        time.sleep(1.5)
+        return True
+
+    monkeypatch.setattr("musegadget.network.is_online", slow)
+    flow = PairingFlow(native=native, directory=tmp_path, on_step=lambda *a: None)
+    started = time.monotonic()
+    flow.open()
+    assert time.monotonic() - started < 0.5 and checking.wait(1)
+    phone = Phone(native, flow)
+    phone.write({"action": "get_device_info"})
+    info = phone.read(lambda m: m.get("type") == "device_info", timeout=1.0)
+    assert info["network_ready"] is True and time.monotonic() - started < 1.2
+    flow.close()

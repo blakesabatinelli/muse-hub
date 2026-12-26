@@ -83,6 +83,13 @@ async function goRail(page, i) { await page.click('#railNav .ri[data-page="' + i
 const rgb = (x) => (x.match(/[\d.]+/g) || []).slice(0, 4).map(Number);
 const NOWMS = defaultClock();   // the page clock at load; use it instead of Date.now() when building state
 
+/* contrast of the ringing bar: its words on it, and the words of its Stop button on the button */
+const contrastOf = (page) => page.evaluate(() => {
+  const lum = (c) => { const v = (c.match(/[\d.]+/g) || []).slice(0, 3).map((x) => { x = Number(x) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const ratio = (e) => { const s = getComputedStyle(e), a = lum(s.color), b = lum(s.backgroundColor); return Math.round((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) * 10) / 10; };
+  return { text: ratio(document.getElementById('ring')), stop: ratio(document.getElementById('ringStop')) };
+});
+
 /* touch input through the DevTools protocol (real touch events, not mouse) */
 async function touchStart(page, x, y) {
   const cdp = await page.context().newCDPSession(page);
@@ -3236,14 +3243,14 @@ function sourceChecks() {
   {
     const page = await open(browser, L1280, 'settings');
     await page.waitForSelector('#settings:not([hidden])');
-    await check('v8 settings: under each agent eight switches and the three-way "Start a conversation", worded as in the protocol', async () => {
+    await check('v8 settings: under each agent nine switches and the three-way "Start a conversation", worded as in the protocol', async () => {
       const r = await page.evaluate(() => Array.from(document.querySelectorAll('.agent-card')).map((c) => ({
         sw: Array.from(c.querySelectorAll('.a-perm')).map((l) => [l.querySelector('.a-sw-t').textContent, l.querySelector('input').getAttribute('role'), l.querySelector('input').checked]),
         head: Array.from(c.querySelectorAll('.a-perm-h')).map((h) => h.textContent),
         rad: Array.from(c.querySelectorAll('.a-rad')).map((x) => [x.querySelector('.a-rad-t').textContent, x.getAttribute('aria-checked'), x.getBoundingClientRect().height]),
         grp: c.querySelector('[role=radiogroup]') !== null
       })));
-      const sw = [['Change what is on screen', 'switch', true], ['Show its own views and Home tiles', 'switch', true], ['Change hub settings', 'switch', true], ['Leave cards for the other assistant', 'switch', true], ["Redesign the hub's look and layout", 'switch', true], ['Play and control music', 'switch', true], ['Control the house', 'switch', true], ['Use the camera', 'switch', false]];
+      const sw = [['Change what is on screen', 'switch', true], ['Show its own views and Home tiles', 'switch', true], ['Change hub settings', 'switch', true], ['Leave cards for the other assistant', 'switch', true], ["Redesign the hub's look and layout", 'switch', true], ['Play and control music', 'switch', true], ['Control the house', 'switch', true], ['Speak up with announcements', 'switch', true], ['Use the camera', 'switch', false]];
       return r.length === 2 && r.every((c) => eq(c.sw, sw) && c.grp && eq(c.head, ['Permissions', 'Start a conversation']) && eq(c.rad.map((x) => x.slice(0, 2)), [['Never', 'false'], ['Ask on screen first', 'true'], ['Open the microphone after a short warning', 'false']]) && c.rad.every((x) => x[2] >= 47.5)) ? true : JSON.stringify(r);
     });
     await check('v8 settings: the calendar switch line still belongs to the calendar (first switch in the card)', async () => {
@@ -3273,7 +3280,7 @@ function sourceChecks() {
       await page.click('#set-perm-pepper-handoff');
       await page.click('#saveBtn');
       const m = (await sentOf(page, 'save_settings')).pop().settings;
-      const bob = { screen: false, views: true, settings: true, handoff: true, design: true, music: true, house: true, camera: false, speak_first: 'ask' }, pep = { screen: true, views: true, settings: true, handoff: false, design: true, music: true, house: true, camera: false, speak_first: 'open' };
+      const bob = { screen: false, views: true, settings: true, handoff: true, design: true, music: true, house: true, announce: true, camera: false, speak_first: 'ask' }, pep = { screen: true, views: true, settings: true, handoff: false, design: true, music: true, house: true, announce: true, camera: false, speak_first: 'open' };
       return same(m.agents[0].permissions, bob) && same(m.agents[1].permissions, pep) && m.wake_sensitivity === 5 && typeof m.wake_sensitivity === 'number' ? true : JSON.stringify([m.agents.map((a) => a.permissions), m.wake_sensitivity]);
     });
     await check('v8 settings: reopening seeds from the saved state; a three-way choice changes only its own agent', async () => {
@@ -4722,13 +4729,13 @@ function sourceChecks() {
     await page.waitForSelector('#settings:not([hidden])');
     await check('v10 settings: "Play and control music" sits with the other switches of each agent (on, 44px or more), after the design switch', async () => {
       const r = await page.evaluate(() => ['bob', 'pepper'].map((a) => { const sw = Array.from(document.querySelectorAll('.agent-card[data-agent=' + a + '] .a-perm')).map((x) => x.querySelector('.a-sw-t').textContent), i = document.getElementById('set-perm-' + a + '-music'); return { sw, on: i.checked, role: i.getAttribute('role'), h: i.getBoundingClientRect().height }; }));
-      return r.every((x) => x.sw.indexOf('Play and control music') === x.sw.indexOf("Redesign the hub's look and layout") + 1 && x.sw.length === 8 && x.on && x.role === 'switch' && x.h >= 43.5) ? true : JSON.stringify(r);
+      return r.every((x) => x.sw.indexOf('Play and control music') === x.sw.indexOf("Redesign the hub's look and layout") + 1 && x.sw.length === 9 && x.on && x.role === 'switch' && x.h >= 43.5) ? true : JSON.stringify(r);
     });
     await check('v10 settings: the music switch goes into the save payload as permissions.music, per agent, next to the others', async () => {
       await page.click('#set-perm-bob-music'); await page.click('#saveBtn');
       const m = (await sent(page)).filter((c) => c.cmd === 'save_settings').pop().settings;
       const keys = Object.keys(m.agents[0].permissions).sort().join();
-      return m.agents[0].permissions.music === false && m.agents[1].permissions.music === true && keys === 'camera,design,handoff,house,music,screen,settings,speak_first,views' ? true : JSON.stringify(m.agents.map((a) => a.permissions));
+      return m.agents[0].permissions.music === false && m.agents[1].permissions.music === true && keys === 'announce,camera,design,handoff,house,music,screen,settings,speak_first,views' ? true : JSON.stringify(m.agents.map((a) => a.permissions));
     });
     await check('v10 settings: when state omits music in the permissions it defaults to on, and a push while editing does not disturb the switch', async () => {
       const s = await mockState(page);
@@ -4788,6 +4795,7 @@ function sourceChecks() {
       const p = await pressed(page);
       await page.click('#saveBtn');
       const m = (await sent(page)).filter((c) => c.cmd === 'save_settings').pop().settings;
+      await wait(page, 200);                    // the mock answers a save with a state of its own; the next check must not race it
       return eq(p, ['true', 'false', 'false', 'false']) && m.calendar_sync === 'hourly' ? true : JSON.stringify([p, m.calendar_sync]);
     });
     await check('v10 calendar sync: an older core that sends no calendar_sync gets three_daily, and nothing else in the draft changes', async () => {
@@ -6392,9 +6400,9 @@ function sourceChecks() {
   {
     const page = await open(browser, L1280, 'settings');
     await page.waitForSelector('#settings:not([hidden])');
-    await check('v13 settings: "Control the house" and "Use the camera" follow the music switch, for each agent, as switches of 44px or more; the camera one is off, the house one on', async () => {
+    await check('v13 settings: "Control the house", "Speak up with announcements" and "Use the camera" follow the music switch, for each agent, as switches of 44px or more; the camera one is off, the house one on', async () => {
       const r = await page.evaluate(() => ['bob', 'pepper'].map((a) => { const sw = Array.from(document.querySelectorAll('.agent-card[data-agent=' + a + '] .a-perm')).map((x) => x.querySelector('.a-sw-t').textContent), h = document.getElementById('set-perm-' + a + '-house'), c = document.getElementById('set-perm-' + a + '-camera'); return { sw, h: [h.checked, h.getAttribute('role'), h.getBoundingClientRect().height], c: [c.checked, c.getAttribute('role'), c.getBoundingClientRect().height] }; }));
-      return r.every((x) => x.sw.length === 8 && x.sw.slice(5).join('|') === 'Play and control music|Control the house|Use the camera' && x.h[0] === true && x.h[1] === 'switch' && x.h[2] >= 43.5 && x.c[0] === false && x.c[1] === 'switch' && x.c[2] >= 43.5) ? true : JSON.stringify(r);
+      return r.every((x) => x.sw.length === 9 && x.sw.slice(5).join('|') === 'Play and control music|Control the house|Speak up with announcements|Use the camera' && x.h[0] === true && x.h[1] === 'switch' && x.h[2] >= 43.5 && x.c[0] === false && x.c[1] === 'switch' && x.c[2] >= 43.5) ? true : JSON.stringify(r);
     });
     await check('v13 settings: under the camera switch there is one line of note: "Lets this assistant take a photo whenever it decides to. The screen always shows when it does."', async () => {
       const r = await page.evaluate(() => ['bob', 'pepper'].map((a) => { const row = document.getElementById('set-perm-' + a + '-camera').closest('.a-perm'), n = row.nextElementSibling; return { t: n.textContent, cls: n.className, below: n.getBoundingClientRect().top >= row.getBoundingClientRect().bottom - 1, h: n.getBoundingClientRect().height, line: parseFloat(getComputedStyle(n).lineHeight) }; }));
@@ -6403,8 +6411,8 @@ function sourceChecks() {
     await check('v13 settings: toggling them saves the right permissions: all keys, house false and camera true for bob, the others as they were', async () => {
       await page.click('#set-perm-bob-house'); await page.click('#set-perm-bob-camera'); await page.click('#saveBtn');
       const m = (await sent(page)).filter((c) => c.cmd === 'save_settings').pop().settings;
-      const bob = { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: false, camera: true, speak_first: 'ask' };
-      const pep = { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, camera: false, speak_first: 'ask' };
+      const bob = { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: false, announce: true, camera: true, speak_first: 'ask' };
+      const pep = { screen: true, views: true, settings: true, handoff: true, design: true, music: true, house: true, announce: true, camera: false, speak_first: 'ask' };
       return eq(Object.keys(m.agents[0].permissions).sort(), Object.keys(bob).sort()) && eq(m.agents[0].permissions.house, false) && m.agents[0].permissions.camera === true && eq(Object.keys(m.agents[1].permissions).sort(), Object.keys(pep).sort())
         && m.agents[1].permissions.house === true && m.agents[1].permissions.camera === false && Object.keys(bob).every((k) => m.agents[0].permissions[k] === bob[k]) ? true : JSON.stringify(m.agents.map((a) => a.permissions));
     });
@@ -7138,6 +7146,175 @@ function sourceChecks() {
       return eq(r, [['', 'Hub updated: Faster weather (by Jo Park)']]) ? true : JSON.stringify(r);
     });
     await check(N14('feed: no console errors with update items'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+  }
+
+  /* ---------------------------------------------------------------- v0.16: a timer rings until it is stopped, the page says it has drawn itself, Save sends what the sheet showed */
+  {
+  const N16 = (n) => 'v16 ' + n;
+  const RINGING = (over) => Object.assign({ id: 'r1', label: 'Rice', ends: NOWMS - 42000, agent: 'bob', rang: NOWMS - 41000 }, over || {});
+  const ring = async (page, list, mut) => { const s = await mockState(page); s.timers = list; if (mut) mut(s); await receive(page, s); await wait(page, 200); };
+  /* the bar as a person meets it: is it there, does a tap in the middle of Stop land on Stop, does the text fit in its line */
+  const bar = (page) => page.evaluate(() => {
+    const b = document.getElementById('ring'), st = document.getElementById('ringStop'), r = b.getBoundingClientRect(), q = st.getBoundingClientRect();
+    if (b.hidden) return { on: false };
+    const at = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+    return { on: true, t: document.getElementById('ringT').textContent, s: document.getElementById('ringS').textContent, tap: at === st, w: q.width, h: q.height, off: st.disabled,
+      foot: Math.abs(r.bottom - innerHeight) < 1 && r.left === 0 && Math.abs(r.right - innerWidth) < 1, inside: q.top >= r.top && q.bottom <= r.bottom && q.right <= innerWidth, top: r.top,
+      scroll: document.documentElement.scrollHeight <= innerHeight, bold: b.querySelectorAll('b').length };
+  });
+  const good = (r, t, sub) => r.on && r.t === t && sub.test(r.s) && r.tap && r.w >= 120 && r.h >= 64 && r.foot && r.inside && r.scroll && !r.off;
+
+  for (const vk of Object.keys(VP)) {
+    const page = await open(browser, VP[vk], '');
+    await check(N16('ring (' + vk + '): a running timer shows no bar; one that rings shows its name, how long ago it ended and a big Stop along the foot of the screen'), async () => {
+      const before = await bar(page);
+      await ring(page, [RINGING()]);
+      const r = await bar(page);
+      return !before.on && good(r, 'Rice timer is done', /^Ended 0:4[23] ago$/) ? true : JSON.stringify([before, r]);
+    });
+    await check(N16('ring (' + vk + '): it covers nothing you may need: End in a conversation, the buttons of a question, Save and Cancel in Settings'), async () => {
+      const free = (sel) => page.evaluate((q) => Array.from(document.querySelectorAll(q)).filter((e) => e.getBoundingClientRect().width).map((e) => { const b = e.getBoundingClientRect(), at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return at === e || e.contains(at); }), sel);
+      await ring(page, [RINGING()], (s) => { s.call = { agent: 'bob', phase: 'speaking', caption: 'It is eighteen minutes for the rice, and then five more with the lid on so that it steams through.', since: NOWMS - 9000 }; });
+      const a = [await free('#endBtn'), (await bar(page)).tap];
+      const cap = await page.evaluate(() => { const c = document.getElementById('captionText').getBoundingClientRect(), o = document.getElementById('orb').getBoundingClientRect(), r = document.getElementById('ring').getBoundingClientRect(); return c.bottom <= r.top && o.bottom <= r.top; });
+      await ring(page, [RINGING()], (s) => { s.prompt = { id: 'p1', agent: 'bob', reason: 'Dinner is in 20 minutes. Want me to preheat the oven?', mode: 'ask', ends: NOWMS + 30000 }; });
+      const b = [await free('#pmBtns button'), (await bar(page)).tap];
+      await ring(page, [RINGING()]);
+      await page.evaluate(() => window.hub.openSettings()); await wait(page, 150);
+      const c = [await free('#saveBtn, #cancelBtn'), (await bar(page)).tap];
+      return eq(a, [[true], true]) && cap && eq(b, [[true, true], true]) && eq(c, [[true, true], true]) ? true : JSON.stringify([a, cap, b, c]);
+    });
+    await page.context().close();
+  }
+  {
+    const page = await open(browser, L960, '');
+    await check(N16('ring: Stop sends stop_timers once, waits for the answer, and the bar goes when the timer is gone'), async () => {
+      await ring(page, [RINGING(), { id: 't9', label: 'Roast', ends: NOWMS + 3600000, agent: 'bob', rang: 0 }]);
+      const n = (await sent(page)).length;
+      await page.click('#ringStop');
+      await wait(page, 200);
+      const r = await bar(page);
+      return eq((await sent(page)).slice(n), [{ cmd: 'stop_timers' }]) && !r.on && !(await page.evaluate(() => document.documentElement.hasAttribute('data-ring'))) ? true : JSON.stringify([(await sent(page)).slice(n), r]);
+    });
+    await check(N16('ring: a Stop that got no answer can be tapped again after two seconds'), async () => {
+      await page.evaluate(() => { window.HubNative.send = (j) => { window.__sent.push(JSON.parse(j)); }; });
+      await ring(page, [RINGING()]);
+      await page.click('#ringStop');
+      const off = (await bar(page)).off;
+      await page.clock.runFor(2100);
+      return off && !(await bar(page)).off ? true : JSON.stringify([off, await bar(page)]);
+    });
+    await check(N16('ring: the time since it ended counts up'), async () => {
+      const a = (await bar(page)).s;
+      await page.clock.runFor(20000);
+      const b = (await bar(page)).s;
+      return /^Ended 0:4\d ago$/.test(a) && /^Ended 1:0\d ago$/.test(b) ? true : JSON.stringify([a, b]);
+    });
+    await check(N16('ring: several timers are counted and named; names are text, never markup, and a long one is cut, not wrapped'), async () => {
+      await ring(page, [RINGING({ id: 'a', label: '<b>Rice</b>' }), RINGING({ id: 'b', label: 'Bread', ends: NOWMS - 90000 })]);
+      const two = await bar(page);
+      await ring(page, [RINGING({ label: 'The very long name of the big Sunday roast in the lower oven with the potatoes' })]);
+      const long = await page.evaluate(() => { const t = document.getElementById('ringT'); return [t.scrollWidth > t.clientWidth, t.getBoundingClientRect().height < parseFloat(getComputedStyle(t).fontSize) * 1.6]; });
+      await ring(page, [RINGING({ label: 'Egg timer' })]);
+      const egg = (await bar(page)).t;
+      return two.t === '2 timers are done' && two.s === 'Bread, <b>Rice</b>' && two.bold === 0 && eq(long, [true, true]) && egg === 'Egg timer is done' ? true : JSON.stringify([two, long, egg]);
+    });
+    await check(N16('ring: in the light and dark themes and over the night view its words and Stop are readable (4.5:1 or more)'), async () => {
+      const out = [];
+      for (const th of ['light', 'dark']) {
+        await ring(page, [RINGING()], (s) => { s.settings.theme = th; });
+        out.push(await contrastOf(page));
+      }
+      const d = new Date(NOWMS); d.setHours(2, 0, 0, 0);
+      await ring(page, [RINGING({ ends: d.getTime() - 42000, rang: d.getTime() - 41000 })], (s) => { s.settings.theme = 'auto'; s.settings.night = { start: '22:00', end: '06:00' }; });
+      await setNow(page, d.getTime()); await wait(page, 200);
+      const night = [await theme(page), await bar(page)];
+      out.push(await contrastOf(page));
+      await setNow(page, null);
+      return out.every((c) => c.text >= 4.5 && c.stop >= 4.5) && night[0] === 'night' && night[1].on && night[1].tap ? true : JSON.stringify([out, night]);
+    });
+    await check(N16('ring: a core from before 0.16, whose timers do not say that they rang, never shows the bar'), async () => {
+      await ring(page, [{ id: 'o1', label: 'Pasta', ends: NOWMS - 5000, agent: 'pepper' }]);
+      return !(await bar(page)).on ? true : 'shown';
+    });
+    await check(N16('ring: no console errors'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+  {
+    const page = await open(browser, L960, 'agents-view');
+    await check(N16('ring: with a view on screen and a conversation as a bar, the three stack: view, conversation, ringing timer'), async () => {
+      await ring(page, [RINGING()], (s) => { s.call = { agent: 'bob', phase: 'listening', caption: '', since: NOWMS }; });
+      const r = await page.evaluate(() => { const c = document.getElementById('call').getBoundingClientRect(), b = document.getElementById('ring').getBoundingClientRect(), e = document.getElementById('endBtn').getBoundingClientRect(), at = document.elementFromPoint(e.left + e.width / 2, e.top + e.height / 2); return [document.getElementById('call').classList.contains('compact'), Math.abs(c.bottom - b.top) < 1, at === document.getElementById('endBtn')]; });
+      return eq(r, [true, true, true]) ? true : JSON.stringify(r);
+    });
+    await page.context().close();
+  }
+
+  /* the updater trusts new code only when the page says it has drawn itself */
+  {
+    const page = await open(browser, L960, '');
+    await check(N16('drawn: said once, after the first state is on screen, however many states follow'), async () => {
+      await ring(page, []); await ring(page, [RINGING()]);
+      const s = await sent(page);
+      return s.filter((c) => c.cmd === 'drawn').length === 1 && s[0].cmd === 'get_state' && s.findIndex((c) => c.cmd === 'drawn') > 0 ? true : JSON.stringify(s.slice(0, 5));
+    });
+    await page.context().close();
+    const os = require('os');
+    const broken = async (name, spoil) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-ui-'));
+      fs.cpSync(UI_DIR, dir, { recursive: true });
+      spoil(dir);
+      const context = await browser.newContext({ viewport: L960 }), p = await context.newPage();
+      await p.goto('file://' + dir + '/index.html'); await p.waitForTimeout(900);
+      const cmds = await p.evaluate(() => (window.__sent || []).map((c) => c.cmd));
+      await context.close(); fs.rmSync(dir, { recursive: true, force: true });
+      return cmds.includes('drawn') ? name + ' said drawn: ' + cmds.join() : true;
+    };
+    const change = (dir, file, from, to) => { const f = path.join(dir, file), t = fs.readFileSync(f, 'utf8'); if (!t.includes(from)) throw new Error('nothing to spoil in ' + file); fs.writeFileSync(f, t.replace(from, to)); };
+    await check(N16('drawn: a typo that stops the script from running at all: the page loads, and never says it'), () => broken('syntax', (d) => change(d, 'app.js', 'function renderClock() {', 'function renderClock( {')));
+    await check(N16('drawn: an error in the middle of drawing: never said'), () => broken('exception', (d) => change(d, 'app.js', 'function renderHouse() {', 'function renderHouse() { nothing.here();')));
+    await check(N16('drawn: everything drawn into a page that is not shown: never said'), () => broken('hidden', (d) => change(d, 'style.css', '.dash {', '#dash { display: none !important; }\n.dash {')));
+  }
+
+  /* Save says what the sheet showed when it opened, so a change an assistant made meanwhile is not put back */
+  {
+    const page = await open(browser, L960, 'settings');
+    await page.waitForSelector('#settings:not([hidden])');
+    await check(N16('save: sends the settings as they were when the sheet opened beside the edited ones; only the edit differs'), async () => {
+      await page.fill('#set-idle', '33');
+      const s = await mockState(page); s.settings.voice_gain = 45; await receive(page, s); await wait(page, 100);   // an assistant, meanwhile
+      await page.click('#saveBtn');
+      const m = (await sent(page)).filter((c) => c.cmd === 'save_settings').pop();
+      const differ = Object.keys(m.settings).filter((k) => !eq(m.settings[k], m.base[k]));
+      return eq(Object.keys(m).sort(), ['base', 'cmd', 'settings']) && eq(Object.keys(m.base), Object.keys(m.settings)) && eq(differ, ['call_idle_s']) && m.settings.call_idle_s === 33 && m.base.call_idle_s === 20 ? true : JSON.stringify([differ, m.base]);
+    });
+    await check(N16('save: a hub whose own settings do not pass the sheet (no timezone) still saves, without a base'), async () => {
+      const s = await mockState(page); s.settings.timezone = ''; await receive(page, s);
+      await page.click('#gearBtn'); await page.waitForSelector('#settings:not([hidden])');
+      await page.fill('#set-tz', 'Europe/London'); await page.click('#saveBtn');
+      const m = (await sent(page)).filter((c) => c.cmd === 'save_settings').pop();
+      return !('base' in m) && m.settings.timezone === 'Europe/London' ? true : JSON.stringify(m);
+    });
+    await check(N16('announcements: the switch is on unless state says off, per assistant, and is saved'), async () => {
+      const s = await mockState(page); s.settings.agents[0].permissions.announce = false; delete s.settings.agents[1].permissions.announce; await receive(page, s);
+      await page.click('#gearBtn'); await page.waitForSelector('#settings:not([hidden])');
+      const on = await page.evaluate(() => ['bob', 'pepper'].map((a) => document.getElementById('set-perm-' + a + '-announce').checked));
+      await page.click('#set-perm-pepper-announce'); await page.click('#saveBtn');
+      const m = (await sent(page)).filter((c) => c.cmd === 'save_settings').pop();
+      return eq(on, [false, true]) && m.settings.agents[0].permissions.announce === false && m.settings.agents[1].permissions.announce === false ? true : JSON.stringify([on, m.settings.agents.map((a) => a.permissions)]);
+    });
+    await check(N16('save and announcements: no console errors'), () => (page.__problems.length === 0 ? true : page.__problems.join(' | ')));
+    await page.context().close();
+  }
+  {
+    const page = await open(browser, L960, '');
+    await check(N16('conversation: it says Listening and "Go ahead" from the first moment, because nothing said while it opens is lost'), async () => {
+      const s = await mockState(page); s.call = { agent: 'bob', phase: 'connecting', caption: '', since: NOWMS }; await receive(page, s); await wait(page, 150);
+      const r = await page.evaluate(() => [document.getElementById('callPhase').textContent, document.getElementById('callHint').textContent, document.getElementById('call').className]);
+      return eq(r, ['Listening', 'Go ahead, I am listening', 'call ph-connecting']) ? true : JSON.stringify(r);
+    });
     await page.context().close();
   }
   }

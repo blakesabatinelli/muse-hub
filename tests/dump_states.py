@@ -44,8 +44,7 @@ async def main(out: Path, work: Path) -> None:
     hub.agent_status("a2", "online", "Connected")
     hub._add_feed("a2", "card", "Dinner plan", "Tacos at 6:30", 60)
     hub._add_feed("a1", "announce", "Bob", "Dinner is ready.", 120)
-    hub.timers.append({"id": "t1", "label": "Pasta", "agent": "a2",
-                       "ends": int(time.time() * 1000) + 300_000})
+    hub._add_timer("a2", "Pasta", 5)
     hub.mic_status(True, True, "")
     # Pepper supplies her owner's calendar the way a real agent does: through the command.
     from datetime import datetime, timedelta
@@ -239,6 +238,13 @@ async def main(out: Path, work: Path) -> None:
     hub._end_call()
     await asyncio.sleep(0.05)
     states["busy"] = native.state()
+    hub._add_timer("a1", "Rice", 0)             # it has ended: it rings
+    hub.tick()
+    await asyncio.sleep(0.05)
+    states["ringing"] = native.state()
+    hub.command(json.dumps({"cmd": "stop_timers"}))
+    await asyncio.sleep(0.05)
+    assert [timer["label"] for timer in native.state()["timers"]] == ["Pasta"]
 
     # Live updates: what hubboot would report, stubbed for this dump only.
     import types

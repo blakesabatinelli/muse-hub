@@ -19,8 +19,8 @@ Three layers, one JSON message bus.
 - **The Kotlin shell** (`app/src/main/java/home/musehub`). Owns the hardware and the
   Android pieces: `HubService` (foreground service, boots the core), `MainActivity`
   (the WebView host and the article reader), `NativeBridge` (the object Python calls),
-  `MicEngine` and `Speaker` (audio), `WakeWord` and `Dsp` (on-device wake phrase
-  spotting with Vosk), `BlePeripheral` (the Bluetooth GATT server used for pairing),
+  `MicEngine` (one recorder for the wake phrase and for conversations) and `Speaker`
+  (audio), `WakeWord` and `Dsp` (on-device wake phrase spotting with Vosk), `BlePeripheral` (the Bluetooth GATT server used for pairing),
   `Music` and `WebMusic` (the media-session remote and Apple's web player in a web
   view), and `HubCamera`.
 - **The Python core** (`app/src/main/python/hubcore`, run in the app with Chaquopy).
@@ -64,9 +64,11 @@ app/src/test/java/home/musehub  Kotlin unit tests
 Inside `hubcore`: `core.py` (the `Hub`: all state, snapshots), `control.py` (what
 agents may do beyond cards and timers: views, tiles, designs, house, camera, the
 conversation prompt, undo), `commands.py` (the commands agents can call, and the
-guide that tells them how), `calls.py` (voice conversations), `link.py` (an
-assistant's standing Muse connection), `pairing_flow.py` (Bluetooth pairing),
-`settings.py` (defaults, validation, storage), `migrate.py` (older installs),
+guide that tells them how), `calls.py` (voice conversations: the line that is open
+before anyone speaks, and the words kept until Muse is ready), `link.py` (an
+assistant's standing Muse connection), `timers.py` (timers that ring until stopped),
+`keep.py` (what is written down to outlive a restart), `pairing_flow.py` (Bluetooth
+pairing), `settings.py` (defaults, validation, storage), `migrate.py` (older installs),
 `feeds.py` (weather, news, calendars), `agent_calendar.py`, `design.py` and
 `frameworks.py` (designs), `views.py` (view blocks), `env.py` (what the SDK needs
 inside an Android app), `api.py` (the functions Kotlin calls).
@@ -86,7 +88,7 @@ Use Python 3.11. In a virtual environment:
 
 ```
 python3.11 -m venv .venv
-.venv/bin/pip install cryptography "websockets>=13" tzdata pytest
+.venv/bin/pip install cryptography "websockets>=15" tzdata pytest
 .venv/bin/python -m pytest tests -q
 ```
 
@@ -110,9 +112,7 @@ node tests/ui/ui.test.js
 It takes a few minutes and prints one PASS or FAIL line per check, and exits 1 on any
 failure. Time is frozen at 14:15 in every page so the mock week is the same on any
 day. It also holds the static checks of the screen's kit (see "The UI kit"). Screenshots
-go to `tests/ui/shots`. Note that the script has the checkout's path written in it
-(`UI_DIR` near the top of `tests/ui/ui.test.js`). Edit it if your checkout is not at
-`/home/claude/muse-hub`.
+go to `tests/ui/shots`.
 
 ### The contract between the core and the screen
 
@@ -136,8 +136,10 @@ with the same Python environment as pytest.
 ```
 
 It needs the Android SDK (`local.properties` with `sdk.dir`, which `build.sh` writes)
-and a JDK 17. The unit tests cover the audio processing and the wake phrase matcher. `build.sh` runs them
-before it builds, and so does `./build.sh --install`.
+and a JDK 17. The unit tests cover the audio processing (resampling, the last seconds of
+sound) and the wake phrase matcher. `build.sh` runs them before it builds, and so does
+`./build.sh --install`. `MicEngine` and `WakeWord` themselves need a tablet, or a
+stand-in for Android's `AudioRecord` and the real Vosk library on a computer.
 
 ### The whole build
 
@@ -155,6 +157,11 @@ native method, a new permission), raise `NEEDS_KERNEL` in `hubcore/__init__.py` 
 Keep `hubcore` importable without `hubboot` (the tests have no `hubboot`) and keep
 `hubboot` working whatever `hubcore` does. The rules a commit must meet are in
 [LIVE.md](LIVE.md).
+
+`hubboot` keeps new code only when `hubcore.api.health()` says the hub is well: its
+once-a-second loop is turning, no step of it is failing, and the screen has said that it
+drew itself (`drawn`, sent by `ui/app.js` after the first whole state). Keep those two
+signals honest when you change the loop or the start of the page.
 
 ## Adding a command for the assistants
 

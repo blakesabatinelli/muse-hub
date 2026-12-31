@@ -38,6 +38,7 @@ When you change a message, change it there in the same commit.
 ```
 build.sh                     one-command build (and install) on a Mac or Linux
 docs/                        this documentation
+  redesign/                  the next screen: drawings, styles, and the order to build them in
 tools/                       scripts you run on the computer, over adb
   fire-setup.sh              kiosk-style tablet setup
   load-tokens.sh             put SDK tokens (and the live-update token) on the tablet

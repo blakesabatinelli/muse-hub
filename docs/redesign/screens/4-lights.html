@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4. A tap on a light</title>
+<link rel="stylesheet" href="../../../app/src/main/assets/ui/style.css">
+<link rel="stylesheet" href="../redesign.css">
+</head>
+<body>
+<!-- 4. A tap on a light
+     Step 2. What a tap did shows in the bar for ten seconds, with Undo. -->
+<div class="screen">
+<main class="n-now">
+  <div class="n-col">
+    <div class="n-sec">
+      <div class="n-clock"><b>4:12</b><span>PM</span></div>
+      <div class="n-date"><span>Thursday, May 14</span><i></i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.5 1.5M17.2 17.2l1.5 1.5M18.7 5.3l-1.5 1.5M6.8 17.2l-1.5 1.5"/></svg><span>72°, clear tonight</span></div>
+    </div>
+    <section class="n-sec">
+      <div class="eyebrow">Next</div>
+      <div class="n-panel n-next">
+        <div><h1>Soccer practice</h1><p>5:30 PM at Field 3</p></div>
+        <div class="n-by"><span>Leave by</span><b>5:05</b></div>
+      </div>
+    </section>
+    <div class="n-later">
+      <div><b>7:15 PM</b><span>Dinner with Dana’s parents</span></div>
+      <div><b>Tomorrow</b><span>Trash and recycling</span></div>
+    </div>
+  </div>
+  <div class="n-col right">
+    <section class="n-sec">
+      <div class="eyebrow">House</div>
+      <div class="n-tiles">
+        <button class="n-tile on" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3.5z"/><path d="M9.5 19.2h5M10.5 21.5h3"/></svg><span><b>Island lights</b><span>On, 80%</span></span></button>
+        <button class="n-tile" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3.5z"/><path d="M9.5 19.2h5M10.5 21.5h3"/></svg><span><b>Porch light</b><span>Off</span></span></button>
+        <button class="n-tile" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg><span><b>Front door</b><span>Locked</span></span></button>
+        <button class="n-tile" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg><span><b>Back door</b><span>Locked</span></span></button>
+        <button class="n-tile" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3.5z"/><path d="M9.5 19.2h5M10.5 21.5h3"/></svg><span><b>Hall lights</b><span>Off</span></span></button>
+        <button class="n-tile" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.5 14.2A8 8 0 1 1 9.8 4.5a6.4 6.4 0 0 0 9.7 9.7z"/></svg><span><b>Good night</b><span>Scene</span></span></button>
+      </div>
+    </section>
+    <section class="n-sec">
+      <div class="eyebrow">Note</div>
+      <button class="n-panel n-note" type="button"><span class="n-who" style="--c: #B4532A" aria-hidden="true">S</span><span><b>Cleats are in the car</b><i>Up until 5:30 PM</i></span></button>
+    </section>
+  </div>
+</main>
+<footer class="n-bar">
+  <nav class="n-tabs" aria-label="Pages">
+    <button class="n-tab" type="button" data-page="now" aria-current="page">Now</button>
+    <button class="n-tab" type="button" data-page="week">Week</button>
+    <button class="n-tab" type="button" data-page="house">House</button>
+    <button class="n-tab" type="button" data-page="music">Music</button>
+    <button class="n-tab" type="button" data-page="more">More</button>
+  </nav>
+  <div class="n-say"><span class="n-did"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Island lights on</span><button class="btn" type="button">Undo</button></div>
+</footer>
+</div>
+</body>
+</html>

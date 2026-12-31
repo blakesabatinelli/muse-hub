@@ -171,6 +171,7 @@ def test_agents_put_cards_timers_and_announcements_on_the_screen_from_worker_thr
     """Commands from Muse arrive on SDK worker threads; drive them that way."""
     from hubcore.commands import HubExecutor
     hub = make(tmp_path, native)
+    hub._is_night = lambda: False           # in the quiet hours an announcement is not spoken, whatever the time of this run
     hub.start_thread()
     try:
         bob, pepper = HubExecutor(hub, "a1").run, HubExecutor(hub, "a2").run

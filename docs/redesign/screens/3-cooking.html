@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3. Cooking, and the recipe stays</title>
+<link rel="stylesheet" href="../../../app/src/main/assets/ui/style.css">
+<link rel="stylesheet" href="../redesign.css">
+</head>
+<body>
+<!-- 3. Cooking, and the recipe stays
+     Step 3. An assistant’s view that has steps: the step on the left, everything else on the right. -->
+<div class="screen">
+<main class="n-cook">
+  <div>
+    <div>
+      <div class="eyebrow">Step 2 of 6</div>
+      <h1>Garlic and oil spaghetti</h1>
+    </div>
+    <p class="n-step">Bring a big pot of water to a boil, salt it well, and drop in the pasta.</p>
+    <div class="n-go"><button class="btn" type="button">Back</button><button class="btn primary" type="button">Next step</button></div>
+  </div>
+  <div>
+    <div class="n-panel n-timer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 8v5l3 2M9.5 2.5h5"/></svg><span>Pasta</span><b>8:42</b></div>
+    <div class="n-need">
+      <div class="eyebrow" style="padding-bottom: calc(var(--u) * .8)">You need</div>
+      <button class="n-item on" type="button" role="checkbox" aria-checked="true"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>Spaghetti</span><b>1 lb</b></button>
+      <button class="n-item n-about" type="button" role="checkbox" aria-checked="false"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>Salt</span><b>2 tbsp</b></button>
+      <button class="n-item on" type="button" role="checkbox" aria-checked="true"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>Garlic</span><b>6 cloves</b></button>
+      <button class="n-item on" type="button" role="checkbox" aria-checked="true"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>Olive oil</span><b>½ cup</b></button>
+      <button class="n-item" type="button" role="checkbox" aria-checked="false"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></i><span>Red pepper flakes</span><b>1 tsp</b></button>
+    </div>
+  </div>
+</main>
+<footer class="n-talk" aria-live="polite">
+  <span class="n-who" style="--c: #B4532A" aria-hidden="true">S</span>
+  <div class="n-talk-text">
+    <p class="n-talk-you">You: how much salt goes in the water?</p>
+    <p class="n-talk-reply">Two tablespoons, for a pot that size.</p>
+  </div>
+  <button class="n-talk-stop" type="button">Stop</button>
+</footer>
+</div>
+</body>
+</html>

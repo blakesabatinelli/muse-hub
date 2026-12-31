@@ -1,0 +1,230 @@
+/* The new parts of the screen, drawn only from the app's own tokens (app/src/main/assets/ui/style.css).
+ *
+ * This file is not loaded by the app. The drawings in screens/ load it after style.css, so what you see there is what the
+ * tablet will show. When you build a step of docs/redesign/README.md, move that step's rules from here into style.css as they
+ * are, and delete them here. Every new class starts with "n-", so nothing clashes with the old rules while both exist.
+ *
+ * Sizes are in --u, which follows the viewport: 12.8px at 1280x800, 9.6px at 960x600 (the reference tablet). Type sizes come
+ * from the type scale. The one size that is not in it sets --fs, as captions do. */
+
+/* step 3 and 4. These two go into the token block of style.css: the conversation and a ringing timer are this deep teal by day and by evening */
+:root { --talk: #013446; --talk-ink-2: #C3D0D0; }
+
+/* the frame of a drawing: stays here, the app has #app for this */
+.screen { position: fixed; inset: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--page); color: var(--ink); }
+.screen svg { display: block; flex: none; }
+
+/* ============================================================ step 2: the bar with the pages, and Now */
+
+/* who is talking, or whose card it is: the first letter in a ring of that assistant's color (--c, set by setAgentVars) */
+.n-who {
+  flex: none; width: calc(var(--u) * 3.8); height: calc(var(--u) * 3.8); border-radius: 50%;
+  border: calc(var(--u) * .3) solid var(--c, var(--idle)); background: var(--surface); color: var(--ink);
+  display: flex; align-items: center; justify-content: center; font-size: var(--t0); font-weight: 600; line-height: 1;
+}
+
+.n-bar {
+  flex: none; height: calc(var(--u) * 6.9); padding: 0 calc(var(--u) * 3.1); border-top: 1px solid var(--hairline);
+  display: flex; align-items: stretch; justify-content: space-between; gap: calc(var(--u) * 2);
+}
+.n-tabs { flex: none; display: flex; gap: calc(var(--u) * 3.4); }
+.n-tab { height: 100%; min-width: 44px; border-top: 3px solid transparent; margin-top: -1px; font-size: var(--t1); font-weight: 500; color: var(--ink-3); white-space: nowrap; }
+.n-tab[aria-current="page"] { border-top-color: var(--accent); color: var(--ink); font-weight: 600; }
+.n-say { display: flex; align-items: center; gap: calc(var(--u) * 1.1); min-width: 0; font-size: var(--t1); color: var(--ink-3); white-space: nowrap; }
+.n-say svg { width: calc(var(--u) * 2.2); height: calc(var(--u) * 2.2); }
+.n-say > span { display: flex; align-items: center; align-self: stretch; white-space: pre; }
+.n-say > span button { align-self: stretch; min-width: 44px; color: inherit; white-space: pre; }
+/* when the words do not fit beside the pages, each name is its ring instead (n-who), still a button that starts the talk */
+.n-say > button { min-width: 44px; align-self: stretch; display: flex; align-items: center; justify-content: center; }
+.n-say.warn { color: var(--warn-ink); font-weight: 500; }
+.n-say .n-did { display: flex; align-items: center; gap: calc(var(--u) * .9); color: var(--ok-ink); font-weight: 600; }
+.n-say .btn { align-self: center; height: calc(var(--u) * 4.7); min-height: 44px; }
+
+.n-now {
+  flex: 1; min-height: 0; padding: calc(var(--u) * 2.8) calc(var(--u) * 3.1) 0;
+  display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--u) * 36); gap: calc(var(--u) * 3.4);
+}
+.n-col { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 3); }
+.n-col.right { gap: calc(var(--u) * 2); }
+.n-sec { display: flex; flex-direction: column; gap: calc(var(--u) * 1.1); min-width: 0; }
+.n-panel { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r2); }
+
+.n-clock { display: flex; align-items: baseline; gap: calc(var(--u) * 1.5); white-space: nowrap; }
+.n-clock b { font-family: var(--mono); font-size: var(--t-clock); font-weight: var(--w-clock); line-height: .86; letter-spacing: -.05em; margin-left: -.045em; }
+.n-clock span { font-family: var(--mono); font-size: var(--t3); color: var(--ink-3); }
+.n-date { display: flex; align-items: center; gap: calc(var(--u) * 1.4); min-width: 0; font-size: var(--t1); line-height: 1.35; color: var(--ink-2); white-space: nowrap; }
+.n-date i { width: 1px; height: 1em; background: var(--hairline-2); }
+.n-date svg { width: calc(var(--u) * 2.5); height: calc(var(--u) * 2.5); }
+
+.n-next { padding: calc(var(--u) * 1.8) calc(var(--u) * 2.2); display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 1.9); }
+.n-next > div { min-width: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .4); }
+.n-next h1 { margin: 0; font-size: var(--t4); font-weight: 600; line-height: 1.17; letter-spacing: -.02em; }
+.n-next p { font-size: var(--t1); line-height: 1.3; color: var(--ink-2); }
+.n-next h1, .n-next p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-next .n-by { flex: none; text-align: right; }
+.n-by span { font-size: var(--t0); line-height: 1.3; color: var(--ink-3); }
+.n-by b { font-family: var(--mono); font-size: var(--t4); font-weight: 400; line-height: 1.1; color: var(--accent); }
+
+.n-later { display: flex; flex-direction: column; }
+.n-later > div { display: flex; align-items: baseline; gap: calc(var(--u) * 1.9); padding: calc(var(--u) * 1) 0; border-top: 1px solid var(--hairline); font-size: var(--t1); line-height: 1.3; }
+.n-later b { flex: none; width: calc(var(--u) * 11.5); font-family: var(--mono); font-size: var(--t0); font-weight: 400; color: var(--ink-3); }
+.n-later span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.n-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * 1.1); }
+.n-tile {
+  height: calc(var(--u) * 10.7); padding: calc(var(--u) * 1.3) calc(var(--u) * 1.5); min-width: 0;
+  display: flex; flex-direction: column; justify-content: space-between; text-align: left;
+  background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--r2); color: var(--ink);
+}
+.n-tile svg { width: calc(var(--u) * 2.5); height: calc(var(--u) * 2.5); }
+.n-tile b, .n-tile span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-tile b { font-size: var(--t1); font-weight: 500; line-height: 1.22; }
+.n-tile span span { font-size: var(--t0); line-height: 1.28; color: var(--ink-3); }
+.n-tile.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.n-tile.on span span { color: inherit; }
+.n-tile.gone { background: transparent; border: 1px dashed var(--hairline-2); color: var(--ink-3); }
+.n-tile.gone span span { color: var(--warn-ink); }
+
+.n-note { width: 100%; padding: calc(var(--u) * 1.2) calc(var(--u) * 1.5); display: flex; align-items: center; gap: calc(var(--u) * 1.4); text-align: left; }
+.n-note > span:last-child { min-width: 0; }
+.n-note b, .n-note i { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-note b { font-size: var(--t1); font-weight: 500; line-height: 1.22; }
+.n-note i { font-size: var(--t0); font-style: normal; line-height: 1.28; color: var(--ink-3); }
+
+/* a running timer: on Now above the house (two tiles step aside for it), and in a recipe */
+.n-timer { padding: calc(var(--u) * 1.3) calc(var(--u) * 1.7); display: flex; align-items: center; gap: calc(var(--u) * 1.2); font-size: var(--t1); font-weight: 500; }
+.n-timer svg { width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6); }
+.n-timer span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-timer b { flex: none; font-family: var(--mono); font-size: var(--t4); font-weight: 400; line-height: 1.1; color: var(--accent); }
+
+/* a plain list page: More, and what happened today */
+.n-list { flex: 1; min-height: 0; padding: calc(var(--u) * 3.1) calc(var(--u) * 4.4) 0; display: flex; flex-direction: column; gap: calc(var(--u) * 1.7); }
+.n-list header { display: flex; align-items: baseline; justify-content: space-between; gap: calc(var(--u) * 2); }
+.n-list h1 { margin: 0; font-size: var(--t4); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+.n-list header span { font-family: var(--mono); font-size: var(--t1); color: var(--ink-3); }
+.n-row { width: 100%; min-height: calc(var(--u) * 8.55); padding: calc(var(--u) * 1) 0; border-top: 1px solid var(--hairline); display: flex; align-items: center; gap: calc(var(--u) * 2.4); text-align: left; }
+.n-row > time { flex: none; width: calc(var(--u) * 8.6); font-family: var(--mono); font-size: var(--t2); color: var(--ink-3); }
+.n-row > svg { width: calc(var(--u) * 2.8); height: calc(var(--u) * 2.8); color: var(--ink-3); }
+.n-row > div { flex: 1; min-width: 0; }
+.n-row b, .n-row i { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-row b { font-size: var(--t2); font-weight: 500; line-height: 1.25; }
+.n-row i { font-size: var(--t1); font-style: normal; line-height: 1.3; color: var(--ink-3); }
+.n-row i.bad { color: var(--bad-ink); }
+.n-row .btn { flex: none; }
+
+/* at night Now is the time, the date and the running timers, as it is today; the bar stays, as dim as the rail is now, with More and the names */
+html[data-theme="night"] .n-bar { border-top-color: transparent; opacity: .55; }
+html[data-theme="night"] .n-tab:not([data-page="more"]) { display: none; }
+
+/* ============================================================ step 3: the conversation is a bar */
+
+.n-talk {
+  flex: none; height: calc(var(--u) * 13.1); padding: 0 calc(var(--u) * 3.1);
+  display: flex; align-items: center; gap: calc(var(--u) * 2.2);
+  background: var(--talk); color: var(--call-ink);
+}
+.n-talk-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .5); }
+.n-talk-you { font-size: var(--t0); line-height: 1.3; color: var(--talk-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-talk-reply { font-size: var(--t3); font-weight: 500; line-height: 1.2; letter-spacing: -.01em; overflow-wrap: anywhere; }
+/* a long reply: smaller, and the newest three lines stay in sight */
+.n-talk-reply.long { font-size: var(--t1); line-height: 1.3; max-height: calc(var(--t1) * 3.9); overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.n-talk-stop {
+  flex: none; min-width: calc(var(--u) * 12); height: calc(var(--u) * 5.8); padding: 0 calc(var(--u) * 2.3);
+  border: 1px solid var(--call-ink-2); border-radius: var(--r2); color: var(--call-ink);
+  font-size: var(--t1); font-weight: 500; text-align: center;
+}
+.n-talk .n-who { width: calc(var(--u) * 6); height: calc(var(--u) * 6); background: var(--call-ink); color: var(--talk); font-size: var(--t2); }
+/* the thing on the page the talk is about */
+.n-about { position: relative; z-index: 1; outline: calc(var(--u) * .45) solid var(--accent); outline-offset: -1px; border-radius: var(--r2); }
+
+/* at night nothing lights up the room: the same warm single tone as the rest of the night view, here and on the ringing screen */
+html[data-theme="night"] .n-talk, html[data-theme="night"] .n-ring { --talk: var(--surface-raised); --talk-ink-2: var(--ink); --call-ink: var(--ink); --call-ink-2: var(--ink-2); }
+
+/* ============================================================ step 3: a recipe beside its list */
+
+.n-cook { flex: 1; min-height: 0; padding: calc(var(--u) * 2.5) calc(var(--u) * 3.1) calc(var(--u) * 2); display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--u) * 36); gap: calc(var(--u) * 3.4); }
+.n-cook > div { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 1.7); }
+.n-cook h1 { margin: calc(var(--u) * .3) 0 0; font-size: var(--t2); font-weight: 600; line-height: 1.24; letter-spacing: -.015em; }
+.n-step { font-size: var(--t5); font-weight: 500; line-height: 1.22; letter-spacing: -.02em; overflow: hidden; }
+.n-go { margin-top: auto; display: flex; gap: calc(var(--u) * 1.3); }
+.n-go .btn { min-height: calc(var(--u) * 5.9); padding: 0 calc(var(--u) * 2.7); }
+.n-need { display: flex; flex-direction: column; min-height: 0; }
+.n-item { width: 100%; min-height: max(44px, calc(var(--u) * 4.7)); padding: 0 calc(var(--u) * 1.3); border-top: 1px solid var(--hairline); display: flex; align-items: center; gap: calc(var(--u) * 1.3); font-size: var(--t1); text-align: left; }
+.n-item span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-item b { flex: none; font-family: var(--mono); font-size: var(--t0); font-weight: 400; }
+.n-item i { flex: none; width: calc(var(--u) * 2.3); height: calc(var(--u) * 2.3); border: 2px solid var(--hairline-2); border-radius: var(--r1); display: flex; align-items: center; justify-content: center; color: var(--on-accent); }
+.n-item i svg { width: 78%; height: 78%; visibility: hidden; stroke-width: 2.5; }
+.n-item.on { color: var(--ink-3); }
+.n-item.on i { background: var(--accent); border-color: var(--accent); }
+.n-item.on i svg { visibility: visible; }
+.n-item.n-about { background: var(--surface); }
+
+/* ============================================================ step 4: a timer that rings takes the screen */
+
+.n-ring { flex: 1; min-height: 0; padding: calc(var(--u) * 4.4) calc(var(--u) * 5); display: flex; flex-direction: column; justify-content: space-between; background: var(--talk); color: var(--call-ink); }
+.n-ring-top { display: flex; align-items: center; justify-content: space-between; font-size: var(--t2); color: var(--talk-ink-2); }
+.n-ring-top span { display: flex; align-items: center; gap: calc(var(--u) * 1.3); }
+.n-ring-top svg { width: calc(var(--u) * 3); height: calc(var(--u) * 3); }
+.n-ring-top time { font-family: var(--mono); }
+.n-ring h1 { --fs: calc(var(--u) * 10.3); margin: 0; font-size: var(--fs); font-weight: 600; line-height: 1.04; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.n-ring h1.long { --fs: calc(var(--u) * 7); }
+.n-ring p { margin-top: calc(var(--u) * 1.2); font-size: var(--t3); line-height: 1.25; color: var(--talk-ink-2); }
+.n-ring-go { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(var(--u) * 1.6); }
+.n-ring-go button { height: calc(var(--u) * 10.3); border: 1px solid var(--call-ink-2); border-radius: var(--r2); font-size: var(--t3); font-weight: 500; text-align: center; }
+.n-ring-go .stop { background: var(--call-ink); border-color: var(--call-ink); color: var(--talk); font-weight: 600; }
+
+/* ============================================================ step 5: a card that needs an answer */
+
+.n-now.asks { grid-template-columns: minmax(0, 1fr) calc(var(--u) * 28); gap: calc(var(--u) * 3.1); padding-top: calc(var(--u) * 2.5); padding-bottom: calc(var(--u) * 2.2); }
+.n-now.asks .right { justify-content: space-between; }
+.n-now.asks .n-clock b { --fs: calc(var(--u) * 7.2); font-size: var(--fs); line-height: .96; }
+.n-now.asks .n-clock span { font-size: var(--t1); }
+.n-now.asks .n-tile { padding-left: calc(var(--u) * 1.2); padding-right: calc(var(--u) * 1); }
+.n-now.asks .n-tile b { font-size: var(--t0); }
+.n-now.asks .n-next { padding: calc(var(--u) * 1.5) calc(var(--u) * 1.7); }
+.n-now.asks .n-next h1 { font-size: var(--t2); line-height: 1.25; }
+.n-ask { min-height: 0; padding: calc(var(--u) * 1.8) calc(var(--u) * 2.6) calc(var(--u) * .8); border-color: var(--hairline-2); display: flex; flex-direction: column; gap: calc(var(--u) * 1); }
+.n-ask-why { display: flex; align-items: center; gap: calc(var(--u) * 1.4); font-size: var(--t1); color: var(--ink-3); }
+.n-ask h1 { margin: 0; font-size: var(--t4); font-weight: 600; line-height: 1.2; letter-spacing: -.02em; }
+.n-ask .n-row { min-height: 0; padding: calc(var(--u) * 1.15) 0; gap: calc(var(--u) * 1.9); }
+.n-ask .n-row i { color: var(--ink-2); }
+.n-ask .n-row .btn { min-height: calc(var(--u) * 5.6); padding: 0 calc(var(--u) * 2.4); }
+.n-ask footer { margin-top: auto; padding-top: calc(var(--u) * .6); border-top: 1px solid var(--hairline); display: flex; align-items: center; justify-content: space-between; font-size: var(--t0); color: var(--ink-3); }
+.n-ask footer button { min-height: max(44px, calc(var(--u) * 4.7)); color: var(--accent); font-size: var(--t1); font-weight: 500; }
+
+/* ============================================================ later: adding a tablet (a drawing only) */
+
+.n-add { flex: 1; min-height: 0; padding: calc(var(--u) * 4.4) calc(var(--u) * 5); display: grid; grid-template-columns: minmax(0, 1fr) calc(var(--u) * 40.6); gap: calc(var(--u) * 5); }
+.n-add > div:first-child { display: flex; flex-direction: column; gap: calc(var(--u) * 2.2); }
+.n-add h1 { margin: 0; font-size: var(--t5); font-weight: 600; line-height: 1.16; letter-spacing: -.025em; }
+.n-add p { font-size: var(--t2); line-height: 1.38; color: var(--ink-2); }
+.n-add p:last-child { margin-top: auto; font-size: var(--t1); color: var(--ink-3); }
+.n-code { display: flex; gap: calc(var(--u) * 1.3); }
+.n-code b { width: calc(var(--u) * 7.5); height: calc(var(--u) * 10); border-color: var(--hairline-2); display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-size: var(--t7); font-weight: 400; }
+.n-done { padding: calc(var(--u) * 1.2) 0; border-top: 1px solid var(--hairline); display: flex; align-items: center; gap: calc(var(--u) * 1.6); }
+.n-done > i { flex: none; width: calc(var(--u) * 3.1); height: calc(var(--u) * 3.1); border: 2px solid var(--hairline-2); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--on-accent); }
+.n-done > i svg { width: 66%; height: 66%; visibility: hidden; stroke-width: 2.5; }
+.n-done.on > i { background: var(--accent); border-color: var(--accent); }
+.n-done.on > i svg { visibility: visible; }
+.n-done b, .n-done span { display: block; }
+.n-done b { font-size: var(--t2); font-weight: 500; line-height: 1.25; }
+.n-done span { font-size: var(--t1); line-height: 1.3; color: var(--ink-3); }
+
+/* ============================================================ portrait: the same parts in one column (each step takes its own lines) */
+
+@media (orientation: portrait) {
+  .n-now, .n-now.asks { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; gap: calc(var(--u) * 2.6); padding-top: calc(var(--u) * 3.1); }
+  .n-now.asks .right { order: -1; }
+  .n-now.asks .right section { display: none; }
+  .n-cook { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .n-bar { height: auto; flex-direction: column; align-items: center; gap: 0; padding-bottom: calc(var(--u) * 1); }
+  .n-tab { height: calc(var(--u) * 6.4); }
+  .n-say { min-height: 44px; }
+  .n-tile { height: calc(var(--u) * 7.6); flex-direction: row; align-items: center; justify-content: flex-start; gap: calc(var(--u) * 1.4); }
+  .n-row b { white-space: normal; }
+  .n-talk { height: auto; min-height: calc(var(--u) * 13.1); padding-top: calc(var(--u) * 1.4); padding-bottom: calc(var(--u) * 1.4); }
+  .n-ring h1 { --fs: calc(var(--u) * 8.6); }
+  .n-ring-go { grid-template-columns: minmax(0, 1fr); }
+  .n-list { padding-left: calc(var(--u) * 3.1); padding-right: calc(var(--u) * 3.1); }
+  .n-add { grid-template-columns: minmax(0, 1fr); align-content: start; }
+}

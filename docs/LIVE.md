@@ -68,6 +68,9 @@ Factory version). Take that as a "no".
 
 ## Working well
 
+- The screen is being rebuilt in steps. Before you change how the hub looks, read
+  [redesign/README.md](redesign/README.md), take the next step from its table, and copy its
+  drawings. Do not invent a look of your own.
 - Read `docs/PROTOCOL.md` first. The screens only draw the `state` the logic
   sends; a new screen feature usually needs both halves, in one commit.
 - Run the tests before pushing: `python -m pytest tests -q` for the logic

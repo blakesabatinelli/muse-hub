@@ -83,6 +83,7 @@ The full walkthrough, with what to do when a step fails, is in [docs/SETUP.md](d
 | [docs/DEVELOPING.md](docs/DEVELOPING.md) | Architecture, tests, and how to add commands and designs |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The technical contract between the screen, the shell and the core |
 | [docs/LIVE.md](docs/LIVE.md) | How live updates work and what a commit must meet |
+| [docs/redesign/](docs/redesign/README.md) | The next version of the screen: drawings, styles, and the order to build them in |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 | [NOTICE](NOTICE) | Third-party code, models and fonts, and their licenses |
 
